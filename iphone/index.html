@@ -71,15 +71,18 @@ main { max-width: 640px; margin: 0 auto; padding: 10px var(--edge) calc(32px + e
 .tabs .main-tab[aria-current] { color: var(--OnInk); box-shadow: 0 0 0 2px var(--Side), 0 0 0 4px var(--Accent); }
 
 /* الزراير */
-.go, .soft, .plain, .link { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; padding: 0 18px; border-radius: 12px; border: 1px solid transparent; font-weight: 500; }
+.go, .soft, .plain, .danger, .link { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; padding: 0 18px; border-radius: 12px; border: 1px solid transparent; font-weight: 500; }
 .go { background: var(--InkFill); color: var(--OnInk); font-weight: 600; }
 .soft { background: var(--InkSoft); color: var(--Ink); }
 .plain { background: none; border-color: var(--Line); color: var(--Text); }
+.danger { background: none; border-color: var(--Owe); color: var(--Owe); }
 .link { min-height: 44px; padding: 0 4px; background: none; color: var(--Ink); }
 .go:active { background: var(--InkFillPressed); }
 .soft:active { background: var(--InkSoftPressed); }
 button:disabled { opacity: .5; }
 .wide { width: 100%; }
+.wide.last { margin-top: 18px; }
+.wide.next { margin-top: 10px; }
 
 /* القوايم: سطور بخط رفيع بينها، من غير مربعات */
 .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: 22px; font-size: 17px; }
@@ -104,6 +107,8 @@ button.row:active { background: var(--Band); }
 .badge .icon { width: 19px; height: 19px; }
 .empty { padding: 26px 12px; text-align: center; color: var(--Muted); }
 .foot { margin-top: 18px; text-align: center; font-size: 14px; color: var(--Muted); }
+.foot + div .day:first-child, .foot + section .day { margin-top: 12px; }
+.hint { display: block; margin-top: 7px; font-size: 14px; color: var(--Muted); }
 .lead { margin-bottom: 14px; color: var(--Muted); }
 .notice { margin-bottom: 14px; padding: 11px 14px; border: 1px solid var(--NoticeLine); border-radius: 12px; background: var(--Notice); color: var(--NoticeText); font-size: 15px; }
 .notice > p + .link { padding: 0; color: inherit; text-decoration: underline; }
@@ -547,7 +552,7 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
 
   // ---- خط الموبايل: بث للإشعارات وبث للردود، طول ما التطبيق مفتوح قدامه ----
 
-  let news = null, answers = null;
+  let news = null, answers = null, others = null;
   /** اللي مستني رد دلوقتي، والردود اللي وصلت ومحدش مستنيها. */
   const waiting = new Map(), arrived = new Map();
   const kept = () => parse(get('kept')) || {}, isKept = id => id in kept() || (parse(get('pushAsk')) || {}).id === id;
@@ -562,9 +567,29 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
     }
   }
   function disconnect() {
-    if (news) news.stop();
-    if (answers) answers.stop();
-    news = answers = null;
+    for (const stream of [news, answers, others]) if (stream) stream.stop();
+    news = answers = others = null;
+  }
+  /** الخط المشترك بين الموبايلات (PhoneTeam.cs): البرنامج بيقول عليه في الإشعارات، ولو اتغير اللي وصل من القديم بيتشال معاه. */
+  function followTeam(packet) {
+    const [code, key] = get('link').split('.'), [version, sealed] = packet.split('.');
+    const plain = sealed && PhoneCrypto.open(bytesOf(key), bytesOf(sealed), `news ${code} ${version}`), { team } = plain ? JSON.parse(new TextDecoder().decode(plain)) : {}, line = team ? team.line : '';
+    if (!plain || line === get('teamLine')) return;
+    set('teamLine', line);
+    set('others', '');
+    if (others) others.stop();
+    others = null;
+    connectTeam();
+  }
+  function connectTeam() {
+    const line = get('teamLine');
+    if (!line || others) return;
+    others = follow(line, `c/${line}/q`, (at, data) => {
+      const id = at.split('/')[1], all = id ? { ...parse(get('others')) } : data || {};
+      if (id && data) all[id] = data; else if (id) delete all[id];
+      set('others', JSON.stringify(all));
+      if (window.onOthers) onOthers();
+    });
   }
   function connect() {
     const line = get('line');
@@ -572,9 +597,11 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
     news = follow(line, `c/${line}/news`, (at, data) => {
       if (at !== '/' || !data || !data.d) return;
       set('news', `${data.v}.${data.d}`);
+      followTeam(get('news'));
       if (window.onNews) onNews(get('news'));
     });
     answers = follow(line, `c/${line}/a`, (at, data) => onAnswers(line, at, data));
+    connectTeam();
   }
   function lost(line) {
     if (line !== get('line')) return;
@@ -644,7 +671,19 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
   async function leaveAll() {
     const line = get('line');
     if (!line) return;
-    try { for (const [id, sealed] of Object.entries(kept())) if (!arrived.has(id)) await request('PUT', `c/${line}/q/${id}`, { d: sealed }); } catch (problem) { console.warn(problem.message); }
+    try {
+      for (const [id, sealed] of Object.entries(kept())) if (!arrived.has(id)) await request('PUT', `c/${line}/q/${id}`, { d: sealed });
+      await leaveShares();
+    } catch (problem) { console.warn(problem.message); }
+  }
+  const shares = () => parse(get('shares')) || {}, setShares = all => set('shares', Object.keys(all).length ? JSON.stringify(all) : '');
+  function dropShare(id) { const all = shares(); delete all[id]; setShares(all); }
+  /** الكمبيوتر مش بيرد: اللي مستنيه بيبان عند باقي الموبايلات. كل واحد بيتبعت مرة، والخط لو اتقفل الشاشة بتجهزه من جديد. */
+  async function leaveShares() {
+    for (const [id, { line, sealed }] of Object.entries(shares())) {
+      await request('PUT', `c/${line}/q/${id}`, { d: sealed });
+      dropShare(id);
+    }
   }
 
   // ---- مفتاح لموبايل جديد، من غير مربع الربط. نفس الحسبة في PhoneJoin.cs، والمفتاح نفسه مابيتبعتش ----
@@ -673,7 +712,7 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
 
   // ---- الإشعارات والتطبيق مقفول: البرنامج بيبعتها متشفرة، وأبل بتوصّلها (PhonePush.cs) ----
 
-  const OF_LINK = ['kept', 'line', 'news', 'cards', 'pushKey', 'pushAsk', 'pushed'];
+  const OF_LINK = ['kept', 'shares', 'teamLine', 'others', 'line', 'news', 'cards', 'pushKey', 'pushAsk', 'pushed'];
   /** بيقول للبرنامج على الاشتراك. لو الكمبيوتر مقفول بيستنى عند الوسيط، ولو مفيش نت بيتبعت مع أول فتح. */
   async function tellShop(subscription) {
     const [code, key] = get('link').split('.'), mark = subscription ? subscription.endpoint : '';
@@ -747,11 +786,17 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
     send(id, sealed, keep) {
       const all = kept(), isAgain = keep && id in all;
       if (keep && !isAgain) set('kept', JSON.stringify({ ...all, [id]: sealed }));
-      tell(id, askShop(id, sealed, keep, isAgain));
+      const reply = askShop(id, sealed, keep, isAgain);
+      tell(id, reply);
+      // من غير نت بيستنى لحد ما يرجع، زي الطلب نفسه.
+      if (keep) reply.then(({ state }) => state === 'ok' ? dropShare(id) : state === 'asleep' && leaveShares()).catch(problem => console.warn(problem.message));
     },
+    others: () => get('others'),
+    /** لو الكمبيوتر ماردش على الطلب ده، باقي الموبايلات تعرف. */
+    tellTeam(id, line, sealed) { setShares({ ...shares(), [id]: { line, sealed } }); },
     copy: (id, have) => { tell(id, copy(have)); },
     push: () => { leaveAll(); },
-    forget(id) { const all = kept(); delete all[id]; set('kept', Object.keys(all).length ? JSON.stringify(all) : ''); },
+    forget(id) { const all = kept(); delete all[id]; set('kept', Object.keys(all).length ? JSON.stringify(all) : ''); dropShare(id); },
     /** رد جديد من الكمبيوتر عن الحساب اللي داخل. @param worker لو الإشعارات شغالة بس. */
     onSession(session, worker) {
       if (session.push) set('pushKey', session.push);
@@ -1134,6 +1179,8 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     check: 'M5 12.500l4.500 4.500L19 7.500',
     eye: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     user: 'M8.400 8a3.600 3.600 0 1 0 7.200 0a3.600 3.600 0 1 0-7.200 0zM5 20c.7-3.700 3.400-5.600 7-5.600s6.300 1.900 7 5.600',
+    pencil: 'M5 19l1-4.500L16.500 4a1.500 1.500 0 0 1 2.100 0l1.400 1.400a1.500 1.500 0 0 1 0 2.100L9.500 18zM14.500 6l3.500 3.500',
+    shop: 'M4 10v10h16V10M3 10l2-6h14l2 6M9 20v-6h6v6',
     clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5.500l3.500 2',
     bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4',
     key: 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 12l8.500-8.500M16 7l3 3M13.500 9.500l2 2',
@@ -1261,6 +1308,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
 
   /** @param keep الطلب يفضل محفوظ ويتبعت لوحده لحد ما الكمبيوتر يرد عليه. */
   async function exchange(request, keep) {
+    if (keep) shareWithTeam(request.id);
     const to = link, sealed = base64(sealFor(to, request));
     const { state, data } = await native(request.id, id => Native.send(id, sealed, !!keep));
     if (to !== link || state === 'unlinked') throw new Unlinked(to);
@@ -1376,7 +1424,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   }
   const isSameUser = (a, b) => (a || {}).name === (b || {}).name && (a || {}).role === (b || {}).role && !!(a || {}).seesAll === !!(b || {}).seesAll;
   function signedOut() { forgetUser(); closeAll(); showGate(); }
-  function forgetUser() { saved.clear(); store.set('session', ''); store.set('seen', ''); lock.forget(); news = NO_NEWS; if (session) session.user = session.waiting = null; }
+  function forgetUser() { saved.clear(); store.set('session', ''); store.set('seen', ''); store.set('seenOthers', ''); lock.forget(); news = NO_NEWS; others = []; if (session) session.user = session.waiting = null; }
 
   const OFFLINE = { asleep: 'الكمبيوتر مقفول أو مفيش نت عليه.', nonet: 'مفيش نت على الموبايل.' };
   const offlineText = problem => OFFLINE[problem.state] || OFFLINE.asleep;
@@ -1397,6 +1445,39 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     pending() { return this.items.filter(i => !i.problem && !i.confirm); },
   };
 
+  /** الحركة بتغيّر حساب مين وبكام: [رقم التاجر، القيمة]. اللي اتحفظ من نسخة أقدم من التطبيق كان لتاجر واحد. */
+  const movesOf = item => item.moves || (item.effect ? [[item.request.trader, item.effect]] : []);
+  const isStruck = kind => kind === 'limit' || kind === 'entry';
+  const doneText = ({ op, kind }, text) => `${op === 'edit' ? 'اتعدّل' : op === 'restore' ? 'رجع' : op !== 'remove' ? 'اتسجل' : kind === 'trader' ? 'اتنقل' : isStruck(kind) ? 'اتشطب' : 'اتمسح'}: ${text}`;
+  /** زرار «برضه» بعد ما الكمبيوتر يسأل. */
+  const insistText = op => op === 'edit' ? 'حفظ برضه' : op === 'remove' ? 'كمّل برضه' : 'تسجيل برضه';
+
+  /**
+   * بيتحفظ على الموبايل قبل ما يتبعت، فلو النت قطع أو التطبيق اتقفل مايضيعش.
+   * بيرجّع رد الكمبيوتر، أو null لو اتحفظ لحد ما الكمبيوتر يفتح.
+   */
+  async function commit(item) {
+    outbox.add(item);
+    sending.add(item.request.id);
+    const kept = problem => { toast(`${offlineText(problem)} اتحفظت على الموبايل و${problem.state === 'nonet' ? 'هتتبعت أول ما تفتح التطبيق والنت شغال' : 'هتتسجل لوحدها'}.`); return null; };
+    const answer = exchange(item.request, true);
+    if (trouble) {
+      // الكمبيوتر أصلاً مابيردش، فمفيش داعي الشاشة تستناه. لو كان فتح، الرد بيظهر لوحده.
+      answer.then(reply => { settle([[item, reply]]); redraw(); }, problem => { if (problem instanceof Unlinked) failed(problem); }).finally(() => sending.delete(item.request.id));
+      return kept(trouble);
+    }
+    try {
+      const reply = await answer;
+      outbox.remove(item);
+      if (reply.signedOut) signedOut();
+      return reply;
+    } catch (problem) {
+      if (problem instanceof Offline) return kept(problem);
+      outbox.remove(item);
+      throw problem;
+    } finally { sending.delete(item.request.id); }
+  }
+
   /** الكمبيوتر رد على حاجات كانت مستنية: يا اتسجلت، يا محتاجة قرار. */
   function settle(answers) {
     for (const [item, reply] of answers) {
@@ -1406,8 +1487,8 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       outbox.save();
       Native.forget(item.request.id);
     }
-    const texts = answers.map(([, reply]) => reply.text).filter(Boolean);
-    if (texts.length) toast(texts.length === 1 ? `اتسجل: ${texts[0]}` : `اتسجل ${texts.length} كانوا مستنيين الكمبيوتر`);
+    const texts = answers.filter(([, reply]) => reply.text).map(([item, reply]) => doneText(item.request, reply.text));
+    if (texts.length) toast(texts.length === 1 ? texts[0] : `اتسجل ${texts.length} كانوا مستنيين الكمبيوتر`);
   }
 
   let isFlushing = false;
@@ -1418,6 +1499,8 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     if (isFlushing || !link || !session || !session.user || !outbox.pending().length) return;
     isFlushing = true;
     const done = [];
+    // اللي اتسجل قبل ما الخط المشترك يتعرف، أو على خط اتقفل بعدها.
+    for (const item of outbox.pending()) shareWithTeam(item.request.id);
     try {
       for (const item of outbox.pending()) {
         if (sending.has(item.request.id)) continue;
@@ -1433,6 +1516,65 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     }
   }
 
+  // ---- باقي الموبايلات: اللي واحد سجله والكمبيوتر مقفول بيبان عند الكل، ومستني الكمبيوتر زي ما هو (PhoneTeam.cs) ----
+
+  /** الكلام المسموح للسيلز: من غير أرقام ولا أسماء تجار. الفيز مابتظهرش ليهم خالص. */
+  function briefOf({ op, kind, app, branch }) {
+    const change = op === 'remove' || op === 'restore', what = { limit: change ? 'حركة' : `ليمت ${app}`, payment: 'دفعة', entry: change ? 'حركة' : 'حركة مع تاجر', branch: branch ? `ليمت فرع ${branch}` : 'ليمت فرع', invoice: 'فاتورة بيع', stock: 'إضافة للجرد', trader: 'تاجر' }[kind];
+    return what ? `${VERBS[op](kind)} ${what}` : '';
+  }
+  const VERBS = { record: () => 'سجّل', edit: () => 'عدّل', restore: () => 'رجّع', remove: kind => kind === 'trader' ? 'نقل للأرشيف' : isStruck(kind) ? 'شطب' : 'مسح' };
+  /** بيجهّز للباقي نسختين متشفرين من اللي مستني: كل التفاصيل، والكلام المختصر. بيتبعتوا بس لو الكمبيوتر ماردش. */
+  function shareWithTeam(id) {
+    const item = outbox.items.find(i => i.request.id === id), { team } = news;
+    if (!item || !team || item.shared === team.line) return;
+    const { request, title } = item, { at } = request, brief = briefOf(request), seal = (key, content, use) => base64(PhoneCrypto.seal(bytesOf(key), new TextEncoder().encode(JSON.stringify(content)), `${use} ${team.id} ${id}`));
+    const all = seal(team.key, { title, at, text: `${VERBS[request.op](request.kind)} ${title.replace(/^(تعديل|شطب|مسح|رجوع|للأرشيف): /, '')}`, moves: movesOf(item) }, 'team');
+    Native.tellTeam(id, team.line, `${team.id}.${all}.${brief && seal(team.brief, { by: session.user.name, at, text: brief }, 'brief')}`);
+    item.shared = team.line;
+    outbox.save();
+  }
+
+  /** اللي الباقي سجلوه ولسه الكمبيوتر ماخدوش، الأقدم الأول. title و moves للي بيشوف الحسابات بس. */
+  let others = [];
+  /** فك التشفير مرة واحدة لكل واحد، طول ما المفاتيح هي هي. */
+  const opened = new Map();
+  let openedWith = '';
+  function readOthers() {
+    const { team } = news, keys = JSON.stringify(team);
+    let all = {};
+    try { all = team && JSON.parse(Native.others()) || {}; } catch { /* لسه مفيش */ }
+    if (openedWith !== keys) opened.clear();
+    openedWith = keys;
+    const read = ([id, { d }]) => {
+      if (!opened.has(id)) opened.set(id, openShare(team, id, d.split('.')));
+      return opened.get(id);
+    };
+    others = Object.entries(all).filter(([id, item]) => item && item.d && !outbox.items.some(i => i.request.id === id)).sort(([a], [b]) => a < b ? -1 : 1).map(read).filter(Boolean);
+  }
+  function openShare(team, id, [tag, all, brief]) {
+    if (tag === team.id) return null;
+    const person = team.people.find(p => p.id === tag), key = person ? person.key : team.brief, sealed = person ? all : brief;
+    let item = null;
+    // حاجة مش مفهومة على الخط مابتوقفش الباقي.
+    try { item = sealed && unseal({ key: bytesOf(key) }, sealed, `${person ? 'team' : 'brief'} ${tag} ${id}`); } catch (problem) { console.warn(problem); }
+    // الاسم من البرنامج نفسه لو معروف، مش من كلام الموبايل التاني.
+    return item && { ...item, id, by: person ? person.name : item.by };
+  }
+  const seenOthers = () => { try { return JSON.parse(store.get('seenOthers')) || []; } catch { return []; } };
+  window.onOthers = () => {
+    if (!session || !session.user) return;
+    const before = new Set(others.map(item => item.id));
+    readOthers();
+    const fresh = others.filter(item => !before.has(item.id) && !seenOthers().includes(item.id));
+    if (fresh.length === 0 && before.size === others.length) return;
+    if (fresh.length) toast(fresh.length === 1 ? `${fresh[0].by} ${fresh[0].text}، مستني الكمبيوتر` : `${fresh.length} حاجات جديدة من باقي الموبايلات مستنية الكمبيوتر`, 'clock');
+    drawBell();
+    clearTimeout(redrawTimer);
+    redrawTimer = setTimeout(redraw, 200);
+  };
+  const othersList = () => list(others.map(item => line(badge('', 'user'), item.by, [item.text, showMoment(item.at)])));
+
   // ---- الإشعارات ----
 
   const NO_NEWS = { items: [], requests: 0 };
@@ -1447,7 +1589,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     if (!mark || mark.name !== name || mark.id > lastOf(items)) store.set('seen', JSON.stringify(mark = { name, id: lastOf(items) }));
     return mark.id;
   }
-  const unread = () => session && session.user ? (seen => news.items.filter(item => item.id > seen && !item.mine).length)(seenBy(session.user.name, news.items)) : 0;
+  const unread = () => session && session.user ? (seen => news.items.filter(item => item.id > seen && !item.mine).length)(seenBy(session.user.name, news.items)) + (seen => others.filter(item => !seen.includes(item.id)).length)(seenOthers()) : 0;
 
   /** حاجة حصلت على الكمبيوتر أو على موبايل تاني، في نفس اللحظة. */
   function takeNews(next) {
@@ -1461,6 +1603,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     if (!session.user || JSON.stringify(next) === JSON.stringify(news)) return;
     const last = lastOf(news.items), isFirst = news === NO_NEWS, fresh = next.items.filter(item => item.id > last && !item.mine);
     news = next;
+    readOthers();
     drawBell();
     if (isFirst) return;
     // ملخص اليوم مفتوح قدامه، فمش محتاج يتقال له إنه وصل.
@@ -1502,17 +1645,21 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   }
 
   function openNews() {
+    // اتفتح من إشعار: اللي وصل والتطبيق مقفول لسه الصفحة ماقريتوش.
+    readOthers();
     const content = h('div', {}), before = seenBy(session.user.name, news.items);
     const draw = () => {
       const state = Native.notifies();
       fill(content, state !== 'on' && state !== 'limited' && h('div', { class: 'notice' }, h('p', {}, state === 'off' ? 'الإشعارات بتوصل بس والتطبيق مفتوح.' : 'الإشعارات ممنوعة من إعدادات الموبايل.'), h('button', { class: 'link', onclick: () => Native.notifyMe(true) }, state === 'off' ? 'خليها توصل على طول' : 'افتح الإعدادات')),
         needs([]),
+        others.length > 0 && [heading('مستني الكمبيوتر'), othersList(), heading('اللي اتسجل')],
         sheet(news.items.map(item => {
           const row = line(badge('', item.day ? 'day' : item.mine ? 'user' : 'bell'), item.by, [item.text, showMoment(item.at)], item.day && icon('next'), item.day ? () => openReport('day', item.day) : undefined);
           if (item.id > before && !item.mine) row.classList.add('fresh');
           return row;
         }), 'أي حاجة تتسجل من الكمبيوتر أو من أي موبايل هتظهر هنا.'));
       if (news.items.length) store.set('seen', JSON.stringify({ name: session.user.name, id: lastOf(news.items) }));
+      store.set('seenOthers', JSON.stringify(others.map(item => item.id)));
       drawBell();
     };
     openLayer('الإشعارات', content).refresh = draw;
@@ -1533,23 +1680,24 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   setInterval(() => { if (!document.hidden && !link && joining.get()) join(true); }, 15000);
   addEventListener('online', () => { flush(); if (!link && joining.get()) join(true); });
 
-  /** اللي مستني بيبان في صفحة التسجيل، ومعاه زرارين لو الكمبيوتر رفضه. */
+  /** اللي مستني بيبان في صفحة التسجيل، ومعاه زرارين لو الكمبيوتر رفضه. وبعده اللي مستني من باقي الموبايلات. */
   function outboxSheet() {
-    if (!outbox.items.length) return [];
+    const theirs = others.length > 0 && h('div', { class: 'waiting' }, othersList());
+    if (!outbox.items.length) return theirs ? [heading('مستني الكمبيوتر'), theirs] : [];
     const again = (item, confirmed) => {
       outbox.remove(item);
-      outbox.add({ title: item.title, effect: item.effect, request: { ...item.request, id: newId(), confirmed: confirmed || item.request.confirmed } });
+      outbox.add({ title: item.title, moves: movesOf(item), request: { ...item.request, id: newId(), confirmed: confirmed || item.request.confirmed } });
       refresh();
       flush();
     };
     return [heading('مستني الكمبيوتر'), h('div', { class: 'waiting' }, h('ul', { class: 'list' }, outbox.items.map(item => h('li', {},
-      line(badge('', item.problem || item.confirm ? 'close' : 'clock'), item.title, [item.problem || (item.confirm && item.confirm.replace('\n', '، ')) || 'هيتسجل لوحده أول ما الكمبيوتر يفتح ويوصل بالنت.', showMoment(item.request.at)]),
-      (item.problem || item.confirm) && h('div', { class: 'adders' }, h('button', { class: 'soft', onclick: () => again(item, !!item.confirm) }, item.confirm ? 'تسجيل برضه' : 'جرّب تاني'),
+      line(badge('', item.problem || item.confirm ? 'close' : 'clock'), item.title, [item.problem || (item.confirm && item.confirm.split('\n').join('، ')) || 'هيتسجل لوحده أول ما الكمبيوتر يفتح ويوصل بالنت.', showMoment(item.request.at)]),
+      (item.problem || item.confirm) && h('div', { class: 'adders' }, h('button', { class: 'soft', onclick: () => again(item, !!item.confirm) }, item.confirm ? insistText(item.request.op) : 'جرّب تاني'),
         h('button', {
           class: 'plain', onclick: async () => {
             if (await ask('تشيلها؟', `${item.title}\nمش هتتسجل في الحسابات.`, 'شيلها', 'رجوع')) { outbox.remove(item); refresh(); }
           },
-        }, 'شيلها'))))))];
+        }, 'شيلها')))))), theirs];
   }
 
   // ---- شاشات فوق بعض، وزرار الرجوع بتاع الموبايل بيقفل آخر واحدة ----
@@ -1947,7 +2095,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     let at = '', reply, slow;
     // بيترسم من جديد لو حاجة اتغيرت بس، عشان الشاشة ماتتحركش تحت إيد اللي بيقرا.
     const show = parts => {
-      const mark = JSON.stringify([reply, outbox.items]);
+      const mark = JSON.stringify([reply, outbox.items, others, session.user]);
       if (content.mark === mark) return;
       content.mark = mark;
       const typed = content.querySelector('.search'), text = typed ? typed.value : content.words, isTyping = typed && document.activeElement === typed;
@@ -2017,8 +2165,8 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   const bar = (share, look) => { const el = h('i', { class: look }); el.style.width = `${Math.max(0, Math.min(100, share || 0))}%`; return el; };
 
   const ENTRY_SHAPES = { PaymentIn: 'down', PaymentOut: 'up', Purchase: 'cart', Sale: 'sold', PurchaseReturn: 'undo', SaleReturn: 'undo' };
-  const entryLine = entry => line(badge(entry.logo, ENTRY_SHAPES[entry.kind] || 'tag'), entry.title, [[entry.details, entry.time].filter(Boolean).join('، ')],
-    [h('b', { class: entry.sign < 0 && 'due' }, entry.amount), h('small', {}, `الباقي ${entry.balance}`)]);
+  const entryLine = (entry, onclick) => line(badge(entry.logo, ENTRY_SHAPES[entry.kind] || 'tag'), entry.title, [[entry.details, entry.time].filter(Boolean).join('، ')],
+    [h('b', { class: entry.sign < 0 && 'due' }, entry.amount), h('small', {}, `الباقي ${entry.balance}`)], onclick);
 
   /** الأحدث فوق، وتاريخ كل يوم مكتوب مرة واحدة. */
   function byDay(rows, draw) {
@@ -2057,26 +2205,30 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     async traders(read) {
       const { rows } = await read('traders');
       return searchable(rows, 'دوّر باسم التاجر', row => line(null, row.name, [row.ceiling && row.ceiling.isNear ? h('span', { class: 'near' }, row.ceiling.text) : row.last && `آخر حركة ${dayName(isoOf(row.last))}`], balance(row.balance, row.sign), () => openTrader(row)),
-        'ضيف التجار من البرنامج على الكمبيوتر.', row => [row.name]);
+        'لسه مفيش تجار.', row => [row.name]).concat(canEdit() && h('button', { class: 'soft wide last', onclick: event => openForm('trader', event.currentTarget) }, icon('plus'), 'تاجر جديد'));
     },
 
     async record(read) {
-      let { rows, count } = await read('today');
+      let { rows, count, cut } = await read('today');
       // أرقام محفوظة من يوم فات، والكمبيوتر لسه ماردش.
-      if (read.at && !read.at.startsWith(dayOf(new Date()))) [rows, count] = [[], ''];
+      if (read.at && !read.at.startsWith(dayOf(new Date()))) [rows, count, cut] = [[], '', ''];
       const button = (kind, label, shape, main) => h('button', { class: main ? 'go' : 'soft', onclick: event => openForm(kind, event.currentTarget) }, icon(shape), label);
       return [h('div', { class: 'record' }, button('limit', 'ليمت جديد', 'plus', true), button('payment', 'قبضت دفعة', 'down'), button('branch', 'ليمت فرع', 'phone'), button('invoice', 'فاتورة بيع', 'sold'), button('stock', 'إضافة للجرد', 'box'),
-        session.user.seesAll && [button('cardPayment', 'سداد من فيزا', 'up'), button('deposit', 'إيداع في فيزا', 'card')]),
+        session.user.seesAll && [button('cardPayment', 'سداد من فيزا', 'up'), button('deposit', 'إيداع في فيزا', 'card')],
+        canEdit() && [button('entry', 'حركة تانية', 'cart'), button('trader', 'تاجر جديد', 'user')]),
       outboxSheet(),
       heading('اللي سجلته النهارده', h('small', {}, count)),
-      sheet(rows.map(row => line(badge(row.logo, row.kind === 'Invoice' ? 'sold' : row.kind === 'Stock' ? 'box' : row.kind === 'BranchLimit' ? 'phone' : 'down'), row.title, [[row.note, row.time].filter(Boolean).join('، ')], [row.amountText && h('b', {}, row.amountText), h('small', {}, row.devicesText)])), 'أول حاجة تسجلها النهارده هتظهر هنا.'),
-      h('p', { class: 'foot' }, session.user.isOwner ? 'التعديل والمسح من البرنامج على الكمبيوتر.' : 'لو فيه غلطة، الأونر يقدر يعدّلها من الكمبيوتر.')];
+      sheet(rows.map(row => line(badge(row.logo, row.kind === 'Invoice' ? 'sold' : row.kind === 'Stock' ? 'box' : row.kind === 'BranchLimit' ? 'phone' : 'down'), row.title, [[row.note, row.time].filter(Boolean).join('، ')], [row.amountText && h('b', {}, row.amountText), h('small', {}, row.devicesText)],
+        opens(row.edit, [row.title, row.amountText].filter(Boolean).join('، ')))), 'أول حاجة تسجلها النهارده هتظهر هنا.'),
+      cut && h('p', { class: 'foot' }, `دي أحدث ${cut}. الباقي في البرنامج على الكمبيوتر.`),
+      canEdit() ? rows.length > 0 && tapHint() : h('p', { class: 'foot' }, 'لو فيه غلطة، الأونر يقدر يعدّلها.')];
     },
 
     async stock(read) {
       const { title, rows } = await read('stock');
       return [title && h('p', { class: 'lead' }, title), searchable(rows, 'دوّر على جهاز', row => line(null, row.name, [row.specs, row.parts.join('، ')], h('b', { class: row.isOut && 'muted' }, row.remaining)),
-        'أجهزة ليمتات الفروع بتدخل هنا لوحدها.', row => [row.name, row.specs])];
+        'أجهزة ليمتات الفروع بتدخل هنا لوحدها.', row => [row.name, row.specs]),
+      canEdit() && h('button', { class: 'soft wide last', onclick: () => openPage('إضافات الجرد', added) }, icon('box'), 'اللي ضفته للجرد')];
     },
 
     async more() {
@@ -2089,7 +2241,8 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
         go('tag', 'سعر بيع الأجهزة', '', () => openPage('سعر بيع الأجهزة', invoices)),
         go('card', Native.cards(), '', () => openPage(Native.cards(), cards)),
       ]), list([
-        user.isOwner && go('key', 'الحسابات والموافقة', '', openAccounts),
+        canEdit() && go('undo', 'المشطوب والأرشيف', 'رجّع حركة شطبتها أو تاجر نقلته', () => openPage('المشطوب والأرشيف', archive)),
+        user.isOwner && go('key', 'الحسابات والموبايلات', '', openAccounts),
         go('user', 'حسابي', 'الألوان والإشعارات والقفل والخروج', openAccount),
       ].filter(Boolean))];
     },
@@ -2106,21 +2259,95 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   async function branches(read) {
     const { rows } = await read('branches');
     return searchable(rows, 'دوّر بالفرع أو الجهاز', row => line(badge(row.logo, 'phone'), row.branch, [row.terms, ...row.devices.map(d => `${d.text} ${d.priceText}`), when(row)],
-      [h('b', {}, row.amount), row.valueText && h('small', { class: row.needsPrice && 'near' }, row.needsPrice ? row.valueText : `الأجهزة بـ ${row.valueText}`), row.valueText && !row.needsPrice && h('small', {}, row.valueNote)]),
-      'لسه مفيش ليمتات فروع.', row => [row.branch, row.terms, plainAmount(row.amount), ...row.devices.map(d => d.text)]);
+      [h('b', {}, row.amount), row.valueText && h('small', { class: row.needsPrice && 'near' }, row.needsPrice ? row.valueText : `الأجهزة بـ ${row.valueText}`), row.valueText && !row.needsPrice && h('small', {}, row.valueNote)],
+      opens(row.edit, `${row.branch}، ${row.terms}، يوم ${row.date}`)),
+      'لسه مفيش ليمتات فروع.', row => [row.branch, row.terms, plainAmount(row.amount), ...row.devices.map(d => d.text)]).concat(rows.length > 0 && tapHint('ليمت عشان تعدّله أو تمسحه'));
   }
 
   async function invoices(read) {
     const { rows } = await read('invoices');
-    return searchable(rows, 'دوّر على جهاز أو تاريخ', row => line(null, row.notes, [row.prices, when(row), row.isLatest && 'ليمتات الفروع متسعرة بيها'], [h('b', {}, row.soldText), h('small', {}, row.soldNote)]),
-      'لسه مفيش فواتير بيع.', row => [row.notes, row.prices, row.date]);
+    return searchable(rows, 'دوّر على جهاز أو تاريخ', row => line(null, row.notes, [row.prices, when(row), row.isLatest && 'ليمتات الفروع متسعرة بيها'], [h('b', {}, row.soldText), h('small', {}, row.soldNote)],
+      opens(row.edit, `فاتورة بيع يوم ${row.date}`)),
+      'لسه مفيش فواتير بيع.', row => [row.notes, row.prices, row.date]).concat(rows.length > 0 && tapHint('فاتورة عشان تعدّلها أو تمسحها'));
   }
 
   async function cards(read) {
     const reply = await read('cards');
-    return [h('p', { class: 'result' }, 'إجمالي الأرصدة', h('b', {}, reply.total)), list(reply.cards.map(card => line(badge(card.logo, 'card'), card.name, [], h('b', {}, card.balance)))),
+    return [h('p', { class: 'result' }, 'إجمالي الأرصدة', h('b', {}, reply.total)), list(reply.cards.map(card => line(badge(card.logo, 'card'), card.name, [], h('b', {}, card.balance), opens(card.edit, `فيزا ${card.name}`, card.isUsed)))),
+      canEdit() && h('button', { class: 'soft wide last', onclick: event => openForm('card', event.currentTarget) }, icon('plus'), 'فيزا جديدة'),
       heading('الإيداع والسداد'),
-      sheet(reply.moves.map(move => line(badge(move.logo, 'card'), move.label, [`${move.isDeposit ? 'إيداع في' : 'سداد من'} ${move.cardName}`, move.note, when(move)], h('b', {}, move.amount))), 'لسه مفيش إيداعات ولا سداد.')];
+      sheet(reply.moves.map(move => line(badge(move.logo, 'card'), move.label, [`${move.isDeposit ? 'إيداع في' : 'سداد من'} ${move.cardName}`, move.note, when(move)], h('b', {}, move.amount),
+        opens(move.edit, `${move.isDeposit ? 'إيداع' : 'سداد'} ${move.label} ${move.amount} ${move.isDeposit ? 'في' : 'من'} ${move.cardName}`))), 'لسه مفيش إيداعات ولا سداد.'), reply.moves.length > 0 && tapHint()];
+  }
+
+  /** اللي اتضاف للجرد بالإيد: شراء نقدي أو موجود في المخزن. */
+  async function added(read) {
+    const rows = (await read('stock')).added || [];
+    return searchable(rows, 'دوّر على جهاز', row => line(badge('', 'box'), row.source, [...row.devices, row.notes, when(row)], h('b', {}, row.countText), opens(row.edit, `${row.countText}، ${row.source}، يوم ${row.date}`)),
+      'لسه ماضفتش حاجة للجرد بإيدك.', row => [row.devices, row.source, row.date]).concat(rows.length > 0 && tapHint('إضافة عشان تعدّلها أو تمسحها'));
+  }
+
+  // ---- التعديل والمسح: للأونر بس ----
+
+  /** الرتبة بتتراجع في البرنامج نفسه. اللي هنا عشان الشاشة ماتعرضش حاجة مش هتتنفذ. */
+  const canEdit = () => !!session.user.edits;
+  const tapHint = (what = 'حركة عشان تعدّلها أو تمسحها') => canEdit() && h('p', { class: 'foot' }, `دوس على أي ${what}.`);
+  const STRIKE_NOTE = 'هتخرج من حساب التاجر، وهتلاقيها في «المشطوب والأرشيف» لو حبيت ترجّعها.';
+  const REMOVES = {
+    limit: { label: 'شطب الليمت', ask: 'تشطب الليمت ده؟', note: STRIKE_NOTE },
+    entry: { label: 'شطب الحركة', ask: 'تشطب الحركة دي؟', note: STRIKE_NOTE },
+    branch: { label: 'مسح الليمت', ask: 'تمسح ليمت الفرع ده؟', note: 'هيتمسح هو وأجهزته من الجرد ومش هيرجع تاني.' },
+    invoice: { label: 'مسح الفاتورة', ask: 'تمسح فاتورة البيع دي؟', note: 'هتتمسح ومش هترجع تاني، واللي اتباع فيها هيرجع للجرد.' },
+    stock: { label: 'مسح الإضافة', ask: 'تمسح الإضافة دي؟', note: 'أجهزتها هتتشال من الجرد ومش هترجع تاني.' },
+    deposit: { label: 'مسح الإيداع', ask: 'تمسح الإيداع ده؟', note: 'هيتمسح ومش هيرجع تاني، ورصيد الفيزا هينقص بنفس المبلغ.' },
+    cardPayment: { label: 'مسح السداد', ask: 'تمسح عملية السداد دي؟', note: 'هتتمسح ومش هترجع تاني، ورصيد الفيزا هيزيد بنفس المبلغ.' },
+    card: { label: 'مسح الفيزا', ask: 'تمسح الفيزا دي؟', note: 'هتتشال من البرنامج ومن كل الموبايلات.' },
+    trader: { label: 'نقله للأرشيف', ask: 'تنقل التاجر للأرشيف؟', note: 'مش هيظهر مع التجار، وحركاته هتفضل محفوظة. ترجّعه من «المشطوب والأرشيف» في أي وقت.' },
+  };
+
+  /** الدوسة على سطر. حساب غير الأونر، أو برنامج أقدم من التطبيق: السطر بيفضل من غير دوسة. @param title كلمتين يعرّفوا السطر. */
+  const opens = (edit, title, isKept) => edit && canEdit() ? event => openRow(event.currentTarget, edit, title, isKept) : undefined;
+  const isWaiting = ({ kind, id }) => outbox.items.some(item => item.request.target === String(id) && item.request.kind === kind);
+  const tellWaiting = () => ask('فيه تعديل عليه لسه ماخلصش', 'هتلاقيه في «مستني الكمبيوتر» في صفحة التسجيل.', 'تمام');
+
+  /** @param isKept ينفع يتعدّل بس، زي الفيزا اللي عليها حركات. */
+  async function openRow(button, edit, title, isKept) {
+    if (isWaiting(edit)) return tellWaiting();
+    const removing = REMOVES[edit.kind], picked = await choose(title, '', [['تعديل', 'edit'], !isKept && [removing.label, 'remove', 'danger'], ['رجوع', false]].filter(Boolean));
+    if (picked === 'edit') return openForm(edit.kind, button, undefined, edit);
+    if (picked && await choose(removing.ask, `${title}\n${removing.note}`, [[removing.label, true, 'danger'], ['رجوع', false]])) await changeRow('remove', edit, title);
+  }
+
+  /** شطب أو مسح أو رجوع. بيستنى على الموبايل زي التسجيل لو الكمبيوتر مقفول. */
+  async function changeRow(op, edit, title, confirmed) {
+    const { kind, id, mark, form } = edit, effect = isStruck(kind) ? effectOf(kind, form) : 0;
+    const item = {
+      title: `${op === 'restore' ? 'رجوع' : kind === 'trader' ? 'للأرشيف' : isStruck(kind) ? 'شطب' : 'مسح'}: ${title}`, moves: effect ? [[String(form.trader), op === 'restore' ? effect : -effect]] : [],
+      request: stamped(op, { kind, target: String(id), mark, confirmed: !!confirmed, as: session.user.name }),
+    };
+    try {
+      const reply = await commit(item);
+      if (reply && reply.error) throw new Error(reply.error);
+      if (reply && reply.confirm) {
+        const [question, ...text] = reply.confirm.split('\n');
+        if (await ask(question, text.join('\n'), insistText(op), 'رجوع')) return await changeRow(op, edit, title, true);
+      } else if (reply && reply.text) toast(doneText(item.request, reply.text));
+    } catch (problem) { failed(problem, text => ask('ماتمّش', text, 'تمام')); }
+    redraw();
+  }
+
+  async function archive(read) {
+    const { struck, traders } = await read('archive');
+    const back = (edit, title, question, note) => async () => {
+      if (isWaiting(edit)) return tellWaiting();
+      if (await ask(question, `${title}\n${note}`, 'رجّعها', 'رجوع')) await changeRow('restore', edit, title);
+    };
+    return [heading('حركات مشطوبة'), sheet(struck.map(entry => {
+      const name = `${entry.title.replace(' (مشطوبة)', '')} ${entry.amount} مع ${entry.trader}`;
+      return line(badge(entry.logo, ENTRY_SHAPES[entry.kind] || 'tag'), `${entry.title.replace(' (مشطوبة)', '')} مع ${entry.trader}`, [entry.details, when(entry)], h('b', {}, entry.amount), back(entry.edit, name, 'ترجّع الحركة دي؟', 'هتتحسب تاني في حساب التاجر.'));
+    }), 'مفيش حركات مشطوبة.'),
+    heading('تجار في الأرشيف'), sheet(traders.map(trader => line(badge('', 'user'), trader.name, [trader.last && `آخر حركة ${dayName(isoOf(trader.last))}`], icon('undo'), back(trader.edit, trader.name, 'ترجّع التاجر ده؟', 'هيظهر تاني مع التجار بكل حركاته.'))), 'مفيش تجار في الأرشيف.'),
+    struck.length + traders.length > 0 && h('p', { class: 'foot' }, 'دوس على اللي عايز ترجّعه.')];
   }
 
   // ---- ملخص اليوم وتقرير الشهر، والصور اللي بتتبعت ----
@@ -2227,15 +2454,68 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   // ---- الحسابات: للأونر بس ----
 
   const ROLE_NOTES = { 2: 'السيلز بيسجل بس، ومابيشوفش حسابات التجار ولا الفيز.', 3: 'المدير بيشوف كل الحسابات وبيسجل، من غير تعديل ولا مسح ولا موافقات.' };
-  const openAccounts = () => openPage('الحسابات والموافقة', accounts);
+  const openAccounts = () => openPage('الحسابات والموبايلات', accounts);
   async function accounts(read) {
-    const { requests, users, roles } = await read('accounts');
+    const { requests, users, roles, phones, shop, shopPhone } = await read('accounts');
     return [requests.length > 0 && [heading('مستنيين موافقتك'), h('div', { class: 'waiting' }, h('ul', { class: 'list' }, requests.map(request => h('li', {},
       line(badge('', 'user'), request.name, [request.isNew ? 'عايز حساب جديد' : `عايز يدخل بحسابه (${request.role})`, `من ${request.phone || 'الكمبيوتر'}، ${request.at}`]),
       h('div', { class: 'adders' }, h('button', { class: 'soft', onclick: event => approve(event.currentTarget, request, users, roles) }, icon('check'), 'موافقة'), h('button', { class: 'plain', onclick: event => refuse(event.currentTarget, request) }, 'رفض'))))))],
-    heading('الحسابات'),
-    sheet(users.map(user => line(badge('', 'user'), user.name, [user.isActive ? user.role : `${user.role}، موقوف`], !user.isOwner && icon('next'), user.isOwner ? undefined : event => manage(event.currentTarget, user, roles)))),
-    h('p', { class: 'foot' }, 'تغيير كلمة السر وفصل الموبايلات من البرنامج على الكمبيوتر.')];
+    heading('الحسابات', canEdit() && h('button', { class: 'link', onclick: () => addUser(roles) }, 'حساب جديد')),
+    sheet(users.map(user => line(badge('', 'user'), user.name, [user.isActive ? user.role : `${user.role}، موقوف`], (canEdit() || !user.isOwner) && icon('next'), !user.isOwner ? event => manage(event.currentTarget, user, roles) : canEdit() ? () => changePassword(user) : undefined))),
+    canEdit() && [heading('الموبايلات المربوطة'),
+      list(phones.map(phone => phone.code === link.code ? line(badge('', 'phone', 'gold'), phone.name, [phone.user, 'ده الموبايل اللي في إيدك'])
+        : line(badge('', 'phone'), phone.name, [phone.user || 'محدش داخل منه', `آخر استخدام ${phone.seen}`], icon('next'), event => unlinkPhone(event.currentTarget, phone)))),
+      heading('بيانات المحل'), list([line(badge('', 'shop'), shop, [shopPhone || 'من غير رقم تليفون'], icon('next'), () => changeShop(shop, shopPhone))])],
+    h('p', { class: 'foot' }, canEdit() ? 'النسخ الاحتياطية والطباعة وكود الاسترجاع من البرنامج على الكمبيوتر.' : 'تغيير كلمة السر وفصل الموبايلات من البرنامج على الكمبيوتر.')];
+  }
+
+  /** شاشة صغيرة بتتبعت على طول ومابتستناش على الموبايل، لأن فيها كلام سر. @param run بيبعت، ويرجّع الكلام اللي يتقال بعدها. */
+  function openSmall(title, label, parts, run) {
+    const error = h('p', { class: 'error', role: 'alert', hidden: true }), button = h('button', { class: 'go wide' }, label);
+    const layer = openLayer(title, h('form', {
+      onsubmit: async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        button.disabled = true;
+        error.hidden = true;
+        try {
+          const done = await run();
+          close(layer);
+          toast(done);
+          redraw();
+        } catch (problem) { button.disabled = false; failed(problem, text => { error.textContent = text; error.hidden = false; }); }
+      },
+    }, parts, error, button));
+    const first = layer.el.querySelector('.body input');
+    if (first) first.focus();
+  }
+  function secretField(label) {
+    const secret = password();
+    secret.input.autocomplete = 'new-password';
+    return { value: () => secret.input.value, el: h('label', { class: 'field' }, h('span', {}, label), secret.el) };
+  }
+  function addUser(roles) {
+    const note = h('p', { class: 'muted lead' }), f = fields(() => { note.textContent = ROLE_NOTES[f.get().role]; }), secret = secretField('كلمة السر');
+    const parts = [f.text('name', 'اسم المستخدم', { maxlength: 40, autocapitalize: 'none' }), secret.el, f.segments('role', 'الرتبة', roles), note];
+    note.textContent = ROLE_NOTES[roles[0].id];
+    openSmall('حساب جديد', 'إضافة الحساب', parts, async () => { const { name, role } = f.get(); await fresh('addUser', { name, role: Number(role), password: secret.value() }); return `حساب ${name.trim()} اتضاف`; });
+  }
+  function changePassword(user) {
+    const current = user.isOwner && secretField('كلمة السر الحالية'), next = secretField('كلمة السر الجديدة');
+    openSmall(`كلمة سر ${user.name}`, 'تغيير كلمة السر', [h('p', { class: 'muted lead' }, user.isOwner ? 'أي موبايل تاني داخل بحسابك هيخرج، والموبايل ده هيفضل داخل.' : 'هيخرج من كل الموبايلات، ويدخل بكلمة السر الجديدة.'), current && current.el, next.el], async () => {
+      await fresh('password', { target: String(user.id), current: current ? current.value() : undefined, password: next.value() });
+      // قفل التطبيق بيتفتح بكلمة سر الحساب.
+      if (user.name === session.user.name) await lock.learn(user.name, next.value());
+      return `كلمة سر ${user.name} اتغيرت`;
+    });
+  }
+  function changeShop(shop, phone) {
+    const f = fields(() => {}, { name: shop, phone });
+    openSmall('بيانات المحل', 'حفظ', [h('p', { class: 'muted lead' }, 'بيتكتبوا على الكشوف والوصولات.'), f.text('name', 'اسم المحل', { maxlength: 60 }), f.text('phone', 'تليفون المحل', { maxlength: 30, inputmode: 'tel' })],
+      async () => { await fresh('shop', f.get()); return 'بيانات المحل اتحفظت'; });
+  }
+  async function unlinkPhone(button, phone) {
+    if (await choose(`تشيل ${phone.name}؟`, 'مش هيفتح بيانات المحل تاني غير لما يدخل من جديد وتوافق عليه. اللي اتسجل منه هيفضل زي ما هو.', [['شيل الموبايل', true, 'danger'], ['رجوع', false]])) await change(button, 'unlink', { target: String(phone.id) }, `${phone.name} اتشال`);
   }
   async function change(button, op, args, done) {
     button.disabled = true;
@@ -2257,8 +2537,9 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   }
   async function manage(button, user, roles) {
     const others = roles.filter(role => role.id !== user.roleId);
-    const picked = await choose(user.name, others.map(role => ROLE_NOTES[role.id]).join('\n'), [...others.map(role => [`خليه ${role.name}`, role, 'soft']), [user.isActive ? 'وقف الحساب' : 'شغّل الحساب', 'active', 'plain'], ['رجوع', false]]);
+    const picked = await choose(user.name, others.map(role => ROLE_NOTES[role.id]).join('\n'), [...others.map(role => [`خليه ${role.name}`, role, 'soft']), canEdit() && ['غيّر كلمة السر', 'password', 'soft'], [user.isActive ? 'وقف الحساب' : 'شغّل الحساب', 'active', 'plain'], ['رجوع', false]].filter(Boolean));
     if (!picked) return;
+    if (picked === 'password') return changePassword(user);
     if (picked !== 'active') return change(button, 'role', { target: String(user.id), role: picked.id }, `${user.name} بقى ${picked.name}`);
     if (user.isActive && !await ask(`توقف حساب ${user.name}؟`, 'هيخرج من كل الموبايلات ومش هيقدر يدخل. اللي سجله هيفضل زي ما هو.', 'وقفه', 'رجوع')) return;
     await change(button, 'active', { target: String(user.id), on: !user.isActive }, user.isActive ? `حساب ${user.name} وقف` : `حساب ${user.name} اشتغل`);
@@ -2268,23 +2549,30 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     const content = h('div', {}), note = h('span', {});
     let shown = null;
     const call = tool('call', 'اتصل بالتاجر', () => Native.call(shown.phone)), share = tool('send', 'ابعت كشف الحساب صورة', () => send(share, `كشف ${shown.name}`, () => Paper.statement(shown, session.shop, showMoment(momentOf(new Date())).split(' ')[0])));
-    call.hidden = share.hidden = true;
+    const more = tool('pencil', 'تعديل التاجر أو نقله للأرشيف', () => openRow(more, shown.edit, shown.name));
+    call.hidden = share.hidden = more.hidden = true;
     const draw = async read => {
       const reply = shown = await read('trader', { trader: String(trader.id) });
       layer.el.querySelector('h1').firstChild.textContent = reply.name;
       note.textContent = reply.address || reply.phone || '';
       call.hidden = !reply.phone;
       share.hidden = !reply.rows.length;
+      const isOut = !!reply.isArchived, id = String(trader.id);
+      more.hidden = !canEdit() || !reply.edit || isOut;
       // والكمبيوتر مقفول: الحساب زي ما هيبقى لما اللي مستني يتسجل.
-      const waits = read.at && reply.value !== undefined ? outbox.pending().filter(item => item.effect && item.request.trader === String(trader.id)) : [], total = waits.reduce((sum, item) => sum + item.effect, reply.value);
+      const waits = read.at && reply.value !== undefined ? [...outbox.pending(), ...others].filter(item => movesOf(item).some(move => move[0] === id)) : [];
+      const total = waits.flatMap(movesOf).reduce((sum, move) => move[0] === id ? sum + move[1] : sum, reply.value);
       return [h('section', { class: 'account' }, h('p', { class: 'total' }, h('strong', {}, reply.balance.replace(/ (ليا|عليا)$/, '')), reply.sign !== 0 && [' ', h('span', { class: tone(reply.sign) }, reply.sign > 0 ? 'عليا' : 'ليا')]), ceilingMeter(reply.ceiling)),
         waits.length > 0 && [h('p', { class: 'result' }, 'بعد اللي مستني الكمبيوتر', h('b', { class: tone(total) }, balanceText(total))),
-          h('div', { class: 'waiting' }, list(waits.map(item => line(badge('', 'clock'), item.title, [showMoment(item.request.at)]))))],
-        h('div', { class: 'pair even' }, h('button', { class: 'go', onclick: event => openForm('limit', event.currentTarget, trader.id) }, icon('plus'), 'ليمت جديد'), h('button', { class: 'soft', onclick: event => openForm('payment', event.currentTarget, trader.id) }, icon('down'), 'قبضت دفعة')),
-        reply.rows.length ? byDay(reply.rows, entryLine) : h('p', { class: 'empty' }, 'لسه مفيش حركات مع التاجر ده.'),
+          h('div', { class: 'waiting' }, list(waits.map(item => line(badge('', item.by ? 'user' : 'clock'), item.title, [item.by && `سجّلها ${item.by}`, showMoment(item.at || item.request.at)]))))],
+        isOut ? h('div', { class: 'notice' }, h('p', {}, 'التاجر ده في الأرشيف.'), canEdit() && h('button', { class: 'link', onclick: () => changeRow('restore', reply.edit, reply.name) }, 'رجّعه'))
+          : [h('div', { class: 'pair even' }, h('button', { class: 'go', onclick: event => openForm('limit', event.currentTarget, trader.id) }, icon('plus'), 'ليمت جديد'), h('button', { class: 'soft', onclick: event => openForm('payment', event.currentTarget, trader.id) }, icon('down'), 'قبضت دفعة')),
+            canEdit() && h('button', { class: 'plain wide next', onclick: event => openForm('entry', event.currentTarget, trader.id) }, icon('cart'), 'حركة تانية')],
+        !isOut && reply.rows.length > 0 && tapHint('حركة عشان تعدّلها أو تشطبها'),
+        reply.rows.length ? byDay(reply.rows, entry => entryLine(entry, isOut ? undefined : opens(entry.edit, `${entry.title} ${entry.amount} مع ${reply.name}، يوم ${entry.date}`))) : h('p', { class: 'empty' }, 'لسه مفيش حركات مع التاجر ده.'),
         reply.cut ? h('p', { class: 'foot' }, `دي أحدث ${reply.cut}. الباقي في الكشف على الكمبيوتر.`) : reply.opening && h('p', { class: 'foot' }, `رصيد أول المدة ${reply.opening}`)];
     };
-    const layer = openLayer(trader.name || 'التاجر', [stateBar(), content], { note, side: [call, share] });
+    const layer = openLayer(trader.name || 'التاجر', [stateBar(), content], { note, side: [more, call, share] });
     layer.refresh = () => load(content, draw);
     load(content, draw);
   }
@@ -2327,54 +2615,65 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   let fieldCount = 0;
   const labelled = (label, control, note) => h('label', { class: 'field' }, h('span', {}, label), control, note);
 
-  /** كل الخانات بتاعت شاشة تسجيل واحدة. get() بيجمعها زي ما هتتبعت. */
-  function fields(changed) {
-    const values = {};
+  /** كل الخانات بتاعت شاشة تسجيل واحدة. get() بيجمعها زي ما هتتبعت. @param start خانات السطر اللي بيتعدّل، بنفس الأسامي. */
+  function fields(changed, start = {}) {
+    const values = {}, first = name => start[name] === undefined || start[name] === null ? '' : String(start[name]);
+    const firstAmount = name => piastres(first(name)) === null ? first(name) : money(piastres(first(name)));
     const input = props => h('input', { class: 'input', autocomplete: 'off', oninput: changed, ...props });
     const radios = (el, items, selected, pick) => fill(el, items.map(item => h('button', {
       type: 'button', role: 'radio', 'aria-checked': String(item === selected),
       onclick: () => { pick(item); const now = [...el.children].find(b => b.getAttribute('aria-checked') === 'true'); if (now) now.focus({ preventScroll: true }); },
     }, el.className === 'tiles' && (item.logo ? h('img', { src: LOGOS[item.logo], alt: '' }) : h('span', { class: 'badge' }, icon(item.isOther ? 'plus' : 'tag'))), item.name)));
 
+    const spec = (title, control) => h('label', {}, h('span', {}, title), control);
+    /** مربع جهاز أو صنف، ومعاه زرار يشيله. */
+    const boxOf = (rows, row, head, title, ...parts) => h('div', { class: 'device' },
+      h('header', {}, head, h('button', { type: 'button', class: 'remove', 'aria-label': `شيل ${title}`, onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); changed(); } }, icon('close'))), parts);
+
     return {
+      start,
       get: () => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value()])),
       set: (name, value) => { values[name] = value; },
 
       amount(name, label) {
-        const control = grouped(input({ class: 'number', inputmode: 'decimal', maxlength: 16 }));
+        const control = grouped(input({ class: 'number', inputmode: 'decimal', maxlength: 16, value: firstAmount(name) }));
         values[name] = () => control.value;
         return labelled(label, h('div', { class: 'input big' }, control, h('span', {}, 'جنيه')));
       },
       percent(name, label) {
-        const control = input({ class: 'number', inputmode: 'decimal', maxlength: 8 });
+        const control = input({ class: 'number', inputmode: 'decimal', maxlength: 8, value: first(name) });
         values[name] = () => control.value;
         return labelled(label, h('div', { class: 'input big' }, control, h('span', {}, '%')));
       },
       text(name, label, props, suggestions) {
-        const id = `list${++fieldCount}`, control = input({ maxlength: 80, list: suggestions && id, ...props });
+        const id = `list${++fieldCount}`, control = input({ maxlength: 80, list: suggestions && id, ...props, ...(name in start && { value: first(name) }) });
         values[name] = () => control.value;
         return [labelled(label, control), suggestions && h('datalist', { id }, suggestions.map(value => h('option', { value })))];
       },
       notes() {
-        const control = h('textarea', { class: 'input', rows: 1, maxlength: 500, oninput: () => { control.style.height = 'auto'; control.style.height = `${control.scrollHeight + 2}px`; changed(); } });
+        const grow = () => { control.style.height = 'auto'; control.style.height = `${control.scrollHeight + 2}px`; };
+        const control = h('textarea', { class: 'input', rows: 1, maxlength: 500, value: first('notes'), oninput: () => { grow(); changed(); } });
+        if (control.value) requestAnimationFrame(grow);
         values.notes = () => control.value;
         return labelled('ملاحظات', control);
       },
       date() {
-        const control = input({ type: 'date', value: choices.today });
+        const control = input({ type: 'date', value: first('date') || choices.today });
         values.date = () => control.value;
         return labelled('التاريخ', control);
       },
       select(name, label, items) {
         const control = h('select', { class: 'input', onchange: changed }, items.map(item => h('option', { value: item.id }, item.name)));
+        if (items.some(item => String(item.id) === first(name))) control.value = first(name);
         values[name] = () => control.value;
         return labelled(label, control);
       },
       segments(name, label, items, onpick) {
         const box = h('div', { class: 'segments', role: 'radiogroup', 'aria-label': label });
-        let selected = items[0];
+        let selected = items.find(item => String(item.id) === first(name)) || items[0];
         const pick = item => { selected = item; radios(box, items, selected, pick); if (onpick) onpick(item); changed(); };
         radios(box, items, selected, pick);
+        if (onpick && name in start) onpick(selected);
         values[name] = () => String(selected.id);
         return h('div', { class: 'field' }, h('span', {}, label), box);
       },
@@ -2382,11 +2681,12 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       choice(name, label, items, other, shape) {
         const box = h('div', { class: shape, role: 'radiogroup', 'aria-label': label }), more = input({ maxlength: 60, placeholder: 'اكتب الاسم', 'aria-label': `${label} مكتوب`, hidden: true });
         const all = [...items, { name: other, isOther: true }], FIRST = 6;
-        let selected = null, isOpen = shape !== 'tiles' || all.length <= FIRST + 2;
+        let selected = first(name) ? items.find(item => item.name === first(name)) || all[all.length - 1] : null, isOpen = shape !== 'tiles' || all.length <= FIRST + 2 || all.indexOf(selected) >= FIRST;
         const draw = () => {
           radios(box, isOpen ? all : all.slice(0, FIRST), selected, pick);
           if (!isOpen) box.append(h('button', { type: 'button', class: 'rest', onclick: () => { isOpen = true; draw(); box.children[FIRST].focus({ preventScroll: true }); } }, 'الباقي', icon('next')));
         };
+        if (selected && selected.isOther) { more.value = first(name); more.hidden = false; }
         const pick = item => { selected = item; draw(); more.hidden = !item.isOther; if (item.isOther) more.focus(); changed(); };
         draw();
         values[name] = () => !selected ? '' : selected.isOther ? more.value : selected.name;
@@ -2406,31 +2706,49 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
           fill(end, item ? 'غيّره' : icon('next'));
           control.setAttribute('aria-label', `${label}: ${text.textContent}`);
         };
-        select(items.find(item => item.id === selectedId) || null);
+        select(items.find(item => String(item.id) === String(name in start ? start[name] : selectedId)) || null);
         values[name] = () => selected ? String(selected.id) : '';
         return h('div', { class: 'field' }, h('span', {}, label), control);
+      },
+      /** أصناف البضاعة. من غيرها الإجمالي بيتكتب بالإيد. */
+      items() {
+        const box = h('div', {}), rows = [];
+        const add = given => {
+          const row = {
+            name: input({ maxlength: 120, placeholder: 'اسم الصنف', 'aria-label': 'اسم الصنف', value: given ? given.name : '' }), quantity: input({ class: 'input number', inputmode: 'numeric', maxlength: 6, value: given ? given.quantity : '1' }),
+            price: grouped(input({ class: 'input number', inputmode: 'decimal', maxlength: 14, value: given ? money(piastres(given.price) || 0) : '' })),
+          };
+          row.el = boxOf(rows, row, row.name, 'الصنف', h('div', { class: 'specs two' }, spec('العدد', row.quantity), spec('سعر الواحد', row.price)));
+          rows.push(row);
+          box.append(row.el);
+          return row;
+        };
+        for (const item of start.items || []) add(item);
+        values.items = () => rows.map(row => ({ name: row.name.value, quantity: row.quantity.value, price: row.price.value }));
+        return h('div', { class: 'field' }, h('span', {}, 'الأصناف (اختياري)'), box, h('div', { class: 'adders' }, h('button', { type: 'button', class: 'soft', onclick: () => { add().name.focus(); changed(); } }, icon('plus'), 'صنف')));
       },
       /** @param ready أجهزة مكتوبة جاهزة: كل واحد {device, price, quantity}. */
       devices(label, isPriced, ready) {
         const box = h('div', {}), rows = [], names = `list${++fieldCount}`;
-        const known = [...new Set(choices.devices.map(d => d.name))];
-        const spec = (title, control) => h('label', {}, h('span', {}, title), control);
-        const add = (device, start) => {
+        const known = [...new Set(choices.devices.map(d => d.name))], textOf = value => value === null || value === undefined ? '' : String(value);
+        // اللي في الفاتورة اللي بتتعدّل خرج من الجرد قبل كده، فبيترجع للمتاح.
+        const find = given => { const found = isPriced && choices.devices.find(d => d.name === given.name && textOf(d.storage) === textOf(given.storage) && textOf(d.ram) === textOf(given.ram)); return found ? { ...found, left: found.left + Number(given.quantity) } : undefined; };
+        if (start.devices) ready = start.devices.map(given => ({ device: find(given), ...given, price: isPriced ? money(piastres(given.price) || 0) : undefined }));
+        const add = (device, given) => {
           const row = { device }, warn = h('p', { hidden: true }), check = () => {
             const count = Number(latin(row.quantity.value));
             warn.hidden = !(isPriced && device && count > device.left);
             if (!warn.hidden) warn.textContent = device.left > 0 ? `في الجرد ${device.left} بس، راجع العدد أو سجّل دخول الباقي.` : 'الجهاز ده مش باقي منه حاجة في الجرد.';
           };
-          row.quantity = input({ class: 'input number', inputmode: 'numeric', maxlength: 5, value: start ? start.quantity : '1', oninput: () => { check(); changed(); } });
-          row.price = isPriced && grouped(input({ class: 'input number', inputmode: 'decimal', maxlength: 14, placeholder: device && device.lastPrice ? `كان ${device.lastPrice}` : '', value: start ? start.price : '' }));
+          row.quantity = input({ class: 'input number', inputmode: 'numeric', maxlength: 5, value: given ? given.quantity : '1', oninput: () => { check(); changed(); } });
+          row.price = isPriced && grouped(input({ class: 'input number', inputmode: 'decimal', maxlength: 14, placeholder: device && device.lastPrice ? `كان ${device.lastPrice}` : '', value: given ? given.price : '' }));
           if (!device) {
-            row.name = input({ maxlength: 80, placeholder: 'نوع الجهاز', 'aria-label': 'نوع الجهاز', list: names });
+            row.name = input({ maxlength: 80, placeholder: 'نوع الجهاز', 'aria-label': 'نوع الجهاز', list: names, value: given ? given.name : '' });
             row.storage = h('select', { class: 'input', onchange: changed }, choices.storages.map(s => h('option', { value: s.id === null ? '' : s.id }, s.name)));
             row.ram = h('select', { class: 'input', onchange: changed }, choices.rams.map(r => h('option', { value: r.id === null ? '' : r.id }, r.name)));
+            if (given) [row.storage.value, row.ram.value] = [textOf(given.storage), textOf(given.ram)];
           }
-          const title = device ? device.label : 'الجهاز';
-          row.el = h('div', { class: 'device' },
-            h('header', {}, device ? h('b', {}, device.label) : row.name, h('button', { type: 'button', class: 'remove', 'aria-label': `شيل ${title}`, onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); changed(); } }, icon('close'))),
+          row.el = boxOf(rows, row, device ? h('b', {}, device.label) : row.name, device ? device.label : 'الجهاز',
             !device && h('div', { class: isPriced ? 'specs two' : 'specs' }, spec('المساحة', row.storage), spec('الرام', row.ram), !isPriced && spec('العدد', row.quantity)),
             isPriced && h('div', { class: 'specs two' }, spec('العدد', row.quantity), spec('سعر الواحد', row.price)), warn);
           check();
@@ -2438,7 +2756,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
           box.append(row.el);
           return row;
         };
-        if (ready) for (const { device, ...start } of ready) add(device, start);
+        if (ready) for (const { device, ...given } of ready) add(device, given);
         else if (!isPriced) add();
         values.devices = () => rows.map(row => ({
           name: row.device ? row.device.name : row.name.value, storage: row.device ? row.device.storage : row.storage.value, ram: row.device ? row.device.ram : row.ram.value,
@@ -2463,31 +2781,42 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
 
   /** الحركة دي بتغيّر حساب التاجر بكام قرش، زي علامة الرصيد: موجب عليا، وسالب ليا. */
   function effectOf(kind, form) {
+    choices = choices || (saved.get('choices') || {}).reply;
+    if (!choices) return 0;
     if (kind === 'payment') return piastres(form.amount) || 0;
+    if (kind === 'entry') { const type = typeOf(form.type); return type ? type.sign * (amountOf(form) - (type.canPay && piastres(form.paidNow || '') || 0)) : 0; }
     if (kind !== 'limit') return 0;
     return -(netOf(piastres(form.amount), piastres(form.percent), choices.offers.find(offer => String(offer.id) === String(form.offer)) || choices.offers[0]) || 0);
   }
 
+  const typeOf = id => (choices.types || []).find(type => String(type.id) === String(id));
+  const itemsOf = form => (typeOf(form.type) || {}).hasItems && form.items ? form.items.filter(item => item.name.trim() || item.price) : [];
+  /** بالقرش: من الأصناف لو مكتوبة، وإلا من خانة المبلغ. */
+  const amountOf = form => itemsOf(form).length ? itemsOf(form).reduce((sum, item) => sum + (Number(latin(item.quantity)) || 0) * (piastres(item.price) || 0), 0) : piastres(form.amount || '') || 0;
+  const openingOf = form => (Number(form.openingKind) === 1 ? 1 : Number(form.openingKind) === 2 ? -1 : 0) * (piastres(form.opening || '') || 0);
+
   /** خانة التاجر، ومعاها حسابه دلوقتي للي بيشوف الحسابات. */
   const pickTrader = (f, trader) => f.pick('trader', 'التاجر', 'اختار التاجر', choices.traders, trader, traderNote, item => item.balance !== undefined && balance(balanceText(item.balance), Math.sign(item.balance)));
   const traderNote = trader => trader.balance === undefined ? '' : !trader.balance ? 'حسابه خالص' : `${trader.balance > 0 ? 'عليا له' : 'ليا عنده'} ${money(Math.abs(trader.balance))}`;
-  /** حساب التاجر بعد الحركة، ومعاه تنبيه السقف. السيلز مابيوصلوش رصيد أصلاً، فبيرجع فاضي. */
-  function afterMove(form, effect) {
+  /** حساب التاجر بعد الحركة، ومعاه تنبيه السقف. السيلز مابيوصلوش رصيد أصلاً، فبيرجع فاضي. @param f فيها السطر القديم لو تعديل، لأنه محسوب في الرصيد. */
+  function afterMove(f, form, effect) {
     const trader = choices.traders.find(t => String(t.id) === form.trader);
     if (!trader || trader.balance === undefined || !effect) return null;
-    const total = trader.balance + effect, used = Math.abs(total), { ceiling } = trader;
+    const total = trader.balance + effect - (f.old && f.old.trader === form.trader ? f.old.effect : 0), used = Math.abs(total), { ceiling } = trader;
     return { total, warning: !ceiling || used < ceiling * 0.9 ? '' : used > ceiling ? `عدّى السقف ${money(ceiling)}` : `قرب من السقف ${money(ceiling)}` };
   }
 
-  /** كل شاشة: watch بيتنده مع كل تغيير، و total بيكتب النتيجة فوق زرار التسجيل. */
+  const OPENINGS = [{ id: 0, name: 'خالص' }, { id: 1, name: 'عليا فلوس ليه' }, { id: 2, name: 'ليا فلوس عنده' }];
+
+  /** كل شاشة: watch بيتنده مع كل تغيير، و total بيكتب النتيجة فوق زرار التسجيل، و edit عنوانها وهي بتعدّل سطر موجود. */
   const FORMS = {
     limit: {
-      title: 'ليمت جديد', save: 'تسجيل الليمت',
+      title: 'ليمت جديد', save: 'تسجيل الليمت', edit: 'تعديل الليمت',
       build(f, trader, watch, total) {
         const percent = f.percent('percent', 'نسبة الخصم'), title = percent.querySelector('span');
         let offer = choices.offers[0];
         watch(() => {
-          const form = f.get(), gross = piastres(form.amount), net = netOf(gross, piastres(form.percent), offer), after = afterMove(form, -(net || 0)), isDiscount = offer.sign < 0;
+          const form = f.get(), gross = piastres(form.amount), net = netOf(gross, piastres(form.percent), offer), after = afterMove(f, form, -(net || 0)), isDiscount = offer.sign < 0;
           title.textContent = isDiscount ? 'نسبة الخصم' : 'نسبة الزيادة';
           if (net === null) return total();
           total(session.user.seesAll ? 'يتحسب ليا' : 'صافي الليمت', after ? `الحساب بعدها ${balanceText(after.total)}` : `${isDiscount ? 'بخصم' : 'بزيادة'} ${money(Math.abs(gross - net))}`, money(net), 'due', after && after.warning);
@@ -2500,15 +2829,48 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       title: 'قبضت دفعة', save: 'تسجيل الدفعة',
       build(f, trader, watch, total) {
         watch(() => {
-          const form = f.get(), after = afterMove(form, piastres(form.amount));
+          const form = f.get(), after = afterMove(f, form, piastres(form.amount));
           if (!after) return total();
           total('الحساب بعدها', after.total ? (after.total > 0 ? 'عليا' : 'ليا') : '', after.total ? money(Math.abs(after.total)) : 'خالص', tone(after.total), after.warning);
         });
         return [pickTrader(f, trader), f.amount('amount', 'المبلغ'), f.select('method', 'طريقة الدفع', choices.methods), f.date(), f.notes()];
       },
     },
+    entry: {
+      title: 'حركة تانية', save: 'تسجيل الحركة', edit: 'تعديل الحركة',
+      build(f, trader, watch, total) {
+        const type = f.select('type', 'نوع الحركة', choices.types), hint = h('small', { class: 'hint' }), items = f.items(), amount = f.amount('amount', 'المبلغ'), reference = f.text('reference', 'رقم الفاتورة (اختياري)', { maxlength: 40 })[0];
+        const method = f.select('method', 'طريقة الدفع', choices.methods), paid = !f.old && f.amount('paidNow', ''), paidMethod = !f.old && f.select('paidMethod', 'اتدفعت إزاي', choices.methods);
+        type.append(hint);
+        watch(() => {
+          const form = f.get(), now = typeOf(form.type), sum = amountOf(form), after = afterMove(f, form, effectOf('entry', form)), hasItems = itemsOf(form).length > 0;
+          hint.textContent = now.hint;
+          items.hidden = reference.hidden = !now.hasItems;
+          amount.hidden = hasItems;
+          method.hidden = !now.hasMethod;
+          if (paid) {
+            paid.hidden = !now.canPay;
+            paid.firstChild.textContent = now.isPaidIn ? 'قبضت منهم دلوقتي (اختياري)' : 'دفعت منهم دلوقتي (اختياري)';
+            paidMethod.hidden = !now.canPay || !piastres(form.paidNow);
+          }
+          if (after) total('الحساب بعدها', [hasItems && `إجمالي الأصناف ${money(sum)}`, after.total && (after.total > 0 ? 'عليا' : 'ليا')].filter(Boolean).join('، '), after.total ? money(Math.abs(after.total)) : 'خالص', tone(after.total), after.warning);
+          else if (sum) total('الإجمالي', '', money(sum)); else total();
+        });
+        return [pickTrader(f, trader), type, items, amount, method, paid, paidMethod, reference, f.date(), f.notes()];
+      },
+    },
+    trader: {
+      title: 'تاجر جديد', save: 'إضافة التاجر', edit: 'تعديل بيانات التاجر',
+      build(f) {
+        const opening = f.amount('opening', 'المبلغ');
+        opening.hidden = true;
+        return [f.text('name', 'اسم التاجر'), f.text('phone', 'الموبايل (اختياري)', { inputmode: 'tel', maxlength: 30 }), f.text('address', 'العنوان (اختياري)', { maxlength: 120 }),
+          f.segments('openingKind', 'حسابه القديم قبل البرنامج', OPENINGS, item => { opening.hidden = item.id === 0; }), opening, f.amount('ceiling', 'سقف الحساب (اختياري)'), f.notes()];
+      },
+    },
+    card: { title: 'فيزا جديدة', save: 'إضافة الفيزا', edit: 'تعديل اسم الفيزا', build: f => [f.text('name', 'اسم الفيزا', { maxlength: 30 })] },
     branch: {
-      title: 'ليمت فرع', save: 'تسجيل ليمت الفرع',
+      title: 'ليمت فرع', save: 'تسجيل ليمت الفرع', edit: 'تعديل ليمت الفرع',
       build(f) {
         const discount = f.text('discount', 'قيمة الخصم (اختياري)', { maxlength: 40 })[0];
         discount.hidden = true;
@@ -2517,7 +2879,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       },
     },
     invoice: {
-      title: 'فاتورة بيع', save: 'تسجيل الفاتورة',
+      title: 'فاتورة بيع', save: 'تسجيل الفاتورة', edit: 'تعديل الفاتورة',
       /** @param mode 'prices': جاي يكمّل أسعار بس. الناقص فوق، والباقي بأسعاره، والعدد صفر لأن مفيش حاجة اتباعت. */
       build(f, mode, watch, total) {
         const isPricing = mode === 'prices', known = choices.devices;
@@ -2529,14 +2891,14 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
         return [isPricing && h('p', { class: 'muted lead' }, 'اكتب سعر الأجهزة الناقصة. العدد صفر يعني تسعير بس، من غير بيع.'), f.devices(isPricing ? 'أسعار البيع' : 'الأجهزة اللي اتباعت', true, ready), f.date(), f.notes()];
       },
     },
-    stock: { title: 'إضافة للجرد', save: 'إضافة للجرد', build: f => [f.segments('source', 'جت منين', choices.sources), f.devices('الأجهزة'), f.date(), f.notes()] },
-    cardPayment: { title: 'سداد من فيزا', save: 'تسجيل السداد', build: f => cardMove(f, 'مبلغ السداد', 'نوع العملية اللي اتسددت', choices.cards.payments, true) },
-    deposit: { title: 'إيداع في فيزا', save: 'تسجيل الإيداع', build: f => cardMove(f, 'مبلغ الإيداع', 'نوع الإيداع', choices.cards.deposits, false) },
+    stock: { title: 'إضافة للجرد', save: 'إضافة للجرد', edit: 'تعديل الإضافة', build: f => [f.segments('source', 'جت منين', choices.sources), f.devices('الأجهزة'), f.date(), f.notes()] },
+    cardPayment: { title: 'سداد من فيزا', save: 'تسجيل السداد', edit: 'تعديل السداد', build: f => cardMove(f, 'مبلغ السداد', 'نوع العملية اللي اتسددت', choices.cards.payments, true) },
+    deposit: { title: 'إيداع في فيزا', save: 'تسجيل الإيداع', edit: 'تعديل الإيداع', build: f => cardMove(f, 'مبلغ الإيداع', 'نوع الإيداع', choices.cards.deposits, false) },
   };
 
   function cardMove(f, amountLabel, typeLabel, labels, isPayment) {
     const { all, payers } = choices.cards, box = h('div', { class: 'tiles wide', role: 'radiogroup', 'aria-label': 'الفيزا' });
-    let card = null;
+    let card = all.find(item => item.id === f.start.card) || null;
     const draw = () => fill(box, all.map(item => h('button', { type: 'button', role: 'radio', 'aria-checked': String(item === card), onclick: () => { card = item; draw(); } }, badge(item.logo, 'card'), item.name)));
     draw();
     f.set('card', () => card ? String(card.id) : '');
@@ -2556,27 +2918,29 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
 
   const devicesText = count => count === 1 ? 'جهاز واحد' : count === 2 ? 'جهازين' : `${count} ${count <= 10 ? 'أجهزة' : 'جهاز'}`;
   /** سطر يعرّف الحركة وهي مستنية. */
-  function titleOf(kind, form) {
-    const trader = form.trader && choices.traders.find(t => String(t.id) === form.trader), amount = piastres(form.amount || '');
+  function titleOf(kind, form, isEdit) {
+    const trader = form.trader && choices.traders.find(t => String(t.id) === form.trader), amount = kind === 'entry' ? amountOf(form) : piastres(form.amount || '');
+    const name = kind === 'entry' ? typeOf(form.type).name : isEdit && kind === 'limit' ? 'ليمت' : kind === 'trader' || kind === 'card' ? (kind === 'card' ? 'فيزا' : 'تاجر') : FORMS[kind].title;
     const count = (form.devices || []).reduce((all, d) => all + (Number(latin(d.quantity)) || 0), 0);
-    return [FORMS[kind].title, form.app || form.label, amount && money(amount), trader ? `مع ${trader.name}` : form.branch, count && devicesText(count)].filter(Boolean).join(' ');
+    return [isEdit && 'تعديل:', name, form.name && form.name.trim(), form.app || form.label, amount && money(amount), trader ? `مع ${trader.name}` : form.branch, count && devicesText(count)].filter(Boolean).join(' ');
   }
 
   /** الناقص الواضح بيتقال على طول، عشان مايستناش الكمبيوتر وبعدها يترفض. باقي المراجعة في البرنامج. */
   function missing(kind, form) {
+    if ('name' in form && !form.name.trim()) return kind === 'trader' ? 'اكتب اسم التاجر.' : 'اكتب اسم الفيزا.';
     if ('trader' in form && !form.trader) return 'اختار التاجر.';
     if ('branch' in form && !form.branch.trim()) return 'اكتب اسم الفرع.';
     if ('app' in form && !form.app.trim()) return 'اختار الأبلكيشن.';
     if ('card' in form && !form.card) return 'اختار الفيزا.';
     if ('label' in form && !form.label.trim()) return 'اختار نوع العملية.';
-    if ('amount' in form && !piastres(form.amount)) return 'اكتب المبلغ بالأرقام.';
+    if ('amount' in form && !(kind === 'entry' ? amountOf(form) : piastres(form.amount))) return 'اكتب المبلغ بالأرقام.';
     if ('percent' in form && piastres(form.percent) === null) return 'اكتب النسبة بالأرقام، زي 14 أو 12.5.';
     if ((kind === 'stock' || kind === 'invoice') && !form.devices.some(d => d.name.trim())) return 'اكتب جهاز واحد على الأقل.';
     return 'date' in form && !form.date ? 'اختار التاريخ.' : '';
   }
 
-  /** @param about رقم التاجر في شاشات التجار، و 'prices' في الفاتورة. */
-  async function openForm(kind, button, about) {
+  /** @param about رقم التاجر في شاشات التجار، و 'prices' في الفاتورة. @param edit السطر اللي بيتعدّل، من غيره تسجيل جديد. */
+  async function openForm(kind, button, about, edit) {
     if (button.disabled) return;
     button.disabled = true;
     try {
@@ -2587,16 +2951,18 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       button.disabled = false;
     }
 
-    const spec = FORMS[kind], watchers = [], changed = () => { isDirty = true; watchers.forEach(run => run()); }, f = fields(changed);
+    const spec = FORMS[kind], watchers = [], changed = () => { isDirty = true; watchers.forEach(run => run()); }, f = fields(changed, edit && edit.form), label = edit ? 'حفظ التعديل' : spec.save;
+    f.old = edit && { trader: String(edit.form.trader), effect: effectOf(kind, edit.form) };
     let isDirty = false, isSaving = false;
     const sum = h('div', { class: 'sum', role: 'status', hidden: true }), total = (label, note, value, look, warning) => {
       sum.hidden = !label;
       fill(sum, label && [h('div', {}, h('b', {}, label), note && h('small', {}, note), warning && h('small', { class: 'near' }, warning)), h('strong', { class: look }, value)]);
     };
     const body = h('div', {}, spec.build(f, about, run => watchers.push(run), total));
-    const error = h('p', { class: 'error', role: 'alert', hidden: true }), save = h('button', { class: 'go wide', onclick: () => submit(false) }, icon('check'), spec.save);
-    const layer = openLayer(spec.title, body, { footer: [error, sum, save], canClose: () => !isDirty && !isSaving });
+    const error = h('p', { class: 'error', role: 'alert', hidden: true }), save = h('button', { class: 'go wide', onclick: () => submit(false) }, icon('check'), label);
+    const layer = openLayer(edit ? spec.edit : spec.title, body, { footer: [error, sum, save], canClose: () => !isDirty && !isSaving });
     const show = text => { error.textContent = text; error.hidden = !text; };
+    watchers.forEach(run => run());
 
     async function submit(confirmed) {
       if (isSaving) return;
@@ -2604,42 +2970,27 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       show(wrong);
       if (wrong) return;
       isSaving = save.disabled = true;
-      // بيتحفظ على الموبايل قبل ما يتبعت، فلو النت قطع أو التطبيق اتقفل مايضيعش.
-      const item = { title: titleOf(kind, form), effect: effectOf(kind, form), request: stamped('record', { ...form, kind, confirmed, as: session.user.name }) };
-      outbox.add(item);
-      sending.add(item.request.id);
-      const answer = exchange(item.request, true);
-      if (trouble) {
-        // الكمبيوتر أصلاً مابيردش، فمفيش داعي الشاشة تستناه. لو كان فتح، الرد بيظهر لوحده.
-        answer.then(reply => { settle([[item, reply]]); redraw(); }, problem => { if (problem instanceof Unlinked) failed(problem); }).finally(() => sending.delete(item.request.id));
-        close(layer);
-        toast(`${offlineText(trouble)} اتحفظت على الموبايل و${trouble.state === 'nonet' ? 'هتتبعت أول ما تفتح التطبيق والنت شغال' : 'هتتسجل لوحدها'}.`);
-        return redraw();
-      }
-      save.lastChild.textContent = 'بيتسجل…';
+      const moves = kind === 'trader' ? edit ? [[String(edit.id), openingOf(form) - openingOf(edit.form)]] : [] : [f.old && f.old.effect && [f.old.trader, -f.old.effect], [form.trader, effectOf(kind, form)]].filter(move => move && move[0] && move[1]);
+      const item = { title: titleOf(kind, form, !!edit), moves, request: stamped(edit ? 'edit' : 'record', { ...form, kind, ...(edit && { target: String(edit.id), mark: edit.mark }), confirmed, as: session.user.name }) };
+      if (!trouble) save.lastChild.textContent = edit ? 'بيتحفظ…' : 'بيتسجل…';
       try {
-        const reply = await answer;
-        outbox.remove(item);
-        if (reply.signedOut) return signedOut();
-        if (reply.error) return show(reply.error);
-        if (reply.confirm) {
+        const reply = await commit(item);
+        if (reply && reply.signedOut) return;
+        if (reply && reply.error) return show(reply.error);
+        if (reply && reply.confirm) {
           const [title, ...text] = reply.confirm.split('\n');
           isSaving = false;
-          if (await ask(title, text.join('\n'), 'تسجيل برضه', 'رجوع')) return await submit(true);
+          if (await ask(title, text.join('\n'), insistText(item.request.op), 'رجوع')) return await submit(true);
           return;
         }
         close(layer);
-        toast(`اتسجل: ${reply.text}`);
+        if (reply) toast(doneText(item.request, reply.text));
         redraw();
       } catch (problem) {
-        if (!(problem instanceof Offline)) { outbox.remove(item); return failed(problem, show); }
-        close(layer);
-        toast(`${offlineText(problem)} اتحفظت على الموبايل و${problem.state === 'nonet' ? 'هتتبعت أول ما تفتح التطبيق والنت شغال' : 'هتتسجل لوحدها'}.`);
-        redraw();
+        failed(problem, show);
       } finally {
-        sending.delete(item.request.id);
         isSaving = save.disabled = false;
-        save.lastChild.textContent = spec.save;
+        save.lastChild.textContent = label;
       }
     }
   }
