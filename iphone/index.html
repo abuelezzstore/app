@@ -257,7 +257,8 @@ textarea.input { min-height: 52px; resize: none; }
 .names button { display: block; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; background: none; color: var(--Text); text-align: right; overflow-wrap: anywhere; }
 .names button + button { border-top: 1px solid var(--Rule); }
 .names button:active { background: var(--Band); }
-.device .specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.device .specs { display: grid; grid-template-columns: 1.35fr 1fr .7fr; gap: 8px; }
+.device .specs select { padding-inline: 10px 26px; background-position: left 9px center, left 15px center; }
 .device .specs.two { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .device .specs span { display: block; font-size: 14px; color: var(--Muted); }
 .device .input { padding-inline-start: 10px; }
@@ -1059,6 +1060,355 @@ LG TV: UT80006 43/50/55/65/70/75/86, NANO80T 50/55/65/75/86, QNED80T 55/65/75/86
 LG TV: UR78006 43/50/55/65/75/86, UR80006 43/50/55/65/70/75/86, NANO77R 50/55/65/75/86, QNED75R 55/65/75, QNED81R 55/65/75/86, OLED A3 48/55/65/77, OLED B3 55/65/77, OLED C3 42/48/55/65/77/83, OLED CS3 55/65, OLED G3 55/65/77/83, LR650B 32, LQ630B 32, LM637B 32, LM6370 43
 `;
 
+  /**
+   * الرامات والمساحات اللي كل موديل نزل بيها، بالجيجا: الماركة، والرامات، والمساحات، والموديلات. الموديل اللي مش هنا بتظهر له كل
+   * المقاسات. والشرطة يعني الجهاز مابيتقاسش بالجيجا (الموبايلات الزراير).
+   */
+  const SPECS = `
+Samsung 8/12 128/256/512: A57
+Samsung 6/8/12 128/256: A37, A36
+Samsung 6/8 128/256: A27, A26, A35, A25, A54, A34, M47, M36, M35, M34, Tab A11 Plus, Tab S10 Lite, Tab S9 FE, Tab Active 5 Pro, Tab Active 5
+Samsung 4/6/8 64/128/256: A18, A08, A07
+Samsung 4/6 64/128: A07s, A06, A06 5G, A05s, A05, A14, A14 5G, M06, M14, F14
+Samsung 4/6 128: A07 5G, M17e, F70e, F17, F06, F15, F14 5G
+Samsung 8/12 128/256: A56, A55, M55, F55, Tab S10 FE Plus, Tab S10 FE, Tab S9, Tab S9 FE Plus
+Samsung 4/6/8 128/256: A17, A17 5G, A16, A16 5G, A15, A15 5G, M16, M15
+Samsung 4/6/8 128: A24, M17, F16
+Samsung 12/16 256/512/1024: S26 Ultra, S25 Ultra, Z Fold 8 Ultra, Z Fold 8, Z Fold 7, Tab S11 Ultra, Tab S10 Ultra, Tab S9 Ultra
+Samsung 12 256/512: S26 Plus, S26, S25 Plus, S25 Edge, S24 Plus, Z Flip 8, Z Flip 7, Z Flip 6, Tab S10 Plus, Tab S9 Plus
+Samsung 8 128/256/512: S26 FE, S25 FE, S24, S24 FE, S23
+Samsung 12 128/256/512: S25, Tab S11
+Samsung 12 256/512/1024: S24 Ultra, Z Fold 6, Z Fold 5
+Samsung 8/12 256/512/1024: S23 Ultra
+Samsung 8 256/512: S23 Plus, Z Flip 5
+Samsung 8 128/256: S23 FE, Z Flip 7 FE, M56, M55s, M54, F56
+Samsung 16 512/1024: Z TriFold
+Samsung 16 512: Z Fold SE
+Samsung 4 64: M08, M07, M05, F08, F07, F05, F04
+Samsung 6 128: M44, XCover 7 Pro, XCover 7
+Samsung 4 64/128: M14 5G, Tab S6 Lite 2024
+Samsung 6/8 128: F36, F34
+Samsung 8 256: F54
+Samsung 8/12 256: C55
+Samsung 4/8 64/128: Tab A11, Tab A9 Plus, Tab A9
+Oppo 8/12 256/512: Reno 17 Pro, Reno 15c, Reno 14 F, Reno 14 FS, Reno 12 F, Reno 12 F 5G, Reno 12 FS, Reno 12 FS 5G, A6k, A6 GT, A5 Energy, K12 Plus, K12, K11, Pad 2, Pad Mini
+Oppo 8/12 256/512/1024: Reno 17
+Oppo 12/16 256/512: Reno 16 Pro, Reno 12 Pro, Reno 10 Pro Plus, Reno 10 Pro, Find X10 E, Find X7 Ultra, Find X6 Pro, Find X6, K13 Turbo Pro, K13 Turbo
+Oppo 8/12/16 256/512/1024: Reno 16, Reno 15, Reno 14, Pad 3 Pro
+Oppo 8/12 128/256: Reno 16 F, Reno 16c, F31 Pro, F29 Pro, K11x, Pad Air 5
+Oppo 8 512: Reno 16 FS
+Oppo 12 256/512: Reno 15 Pro Max, Reno 15 Pro Mini, Reno 11 Pro, A2, Find X9s, Find N3 Flip, K15 Pro Plus, K15 Pro
+Oppo 12/16 256/512/1024: Reno 15 Pro, Reno 14 Pro, Reno 13 Pro, Find X10 Pro Max, Find X10, Find X9 Ultra, Find X9 Pro, Find X9, Find X9s Pro, Find X8 Ultra, Find X8 Pro, Find X8, Find X8s Plus, Find X8s, Find X7, Find N6, Find N5
+Oppo 8/12 128/256/512: Reno 15 F, Reno 13 F 5G, Reno 11, Reno 10, A7 Pro Max, A6s Pro, K12s, Pad 3
+Oppo 8 256/512: Reno 15 FS, Reno 13 F
+Oppo 8/12/16 128/256/512/1024: Reno 13
+Oppo 8 128: Reno 13 A, Reno 11 A, A6t Pro, A79 5G, A78 5G
+Oppo 8/12/16 256/512: Reno 12, Find N2 Flip, Pad 4 Pro
+Oppo 8 256: Reno 11 F, Reno 11 FS, A6 Max, A98, F23
+Oppo 8 128/256: Reno 8 T, Reno 8 T 5G, A6 Pro, A5 Pro 4G, A80, A60, A60 5G, A78, A56s, F33 Pro, F31, F29, F27 Pro Plus, F27, F25 Pro, K13
+Oppo 6/8 256: A7 Pro
+Oppo 6/8/12 128/256: A6 Pro 5G, A6 5G, A2x
+Oppo 4/6/8/12 128/256: A6
+Oppo 4/6/8 64/128/256: A6x, A6t, A3x
+Oppo 4/6 64/128: A6x 5G, A6c
+Oppo 4/6/8 128/256: A6s, A6s 5G, A6t 5G, A5 4G, A3
+Oppo 6/8/12 128/256/512: A5 Pro, A3 Pro, K12x
+Oppo 4/6/8/12 128/256/512: A5
+Oppo 4/6/8 64/128: A5x, A5x 4G
+Oppo 4/6 128: A3 5G, A59 5G, K14x
+Oppo 4 64/128: A3x 5G, A18
+Oppo 8/12 256: A1, F31 Pro Plus
+Oppo 6/8 128: A1x, F35, Pad Neo
+Oppo 6/8 128/256: A58, A58 5G, F35 Pro, F33, K15s, K14 Plus, K14, Pad Air 2, Pad SE
+Oppo 4 128: A38
+Oppo 12/16 512/1024: Find N3
+Oppo 12 256: K15
+Oppo 6 128/256: K15x
+Oppo 4 64: K14 Lite
+Oppo 4/6/8 128: K13x
+Oppo 8/12/16 128/256/512: Pad 5
+Redmi 8 128/256/512: Note 18 Pro Max, Note 18 Pro
+Redmi 6/8 128/256: Note 18, Note 17 5G, Note 15 SE, Note 12 Pro, 13, 13 5G, 13x, Pad 2 Pro, Pad 2 Pro 5G, Pad Pro, Pad Pro 5G
+Redmi 8/12 128/256/512: Note 17 Pro Max, Note 14 Pro, Note 14 Pro 5G, Note 12T Pro, K60E
+Redmi 6/8/12 128/256/512: Note 17 Pro, Note 15, Note 15 5G, Note 14 5G, Note 13R
+Redmi 4/6/8 128/256: Note 17, Note 12 5G, Note 12R, 15, 15 5G, 15C, 15C 5G, 14R, 13C, 13C 5G, 12, 12 5G, 12R, Pad 2, Pad 2 4G
+Redmi 8/12 256/512: Note 15 Pro Plus, Note 15 Pro, Note 15 Pro 5G
+Redmi 8/12/16 128/256/512: Note 14 Pro Plus, Note 13 Pro, Note 13 Pro 5G, K60 Pro, K60
+Redmi 6/8/12 128/256: Note 14, Note 13, Note 13 5G, Note 12 Pro 5G
+Redmi 8 256: Note 14S
+Redmi 6 128: Note 14 SE
+Redmi 8/12/16 256/512: Note 13 Pro Plus, K Pad 2
+Redmi 12 256: Note 13R Pro, Note 12R Pro
+Redmi 8/12 256: Note 12 Pro Plus
+Redmi 4/6/8 64/128/256: Note 12, 14C
+Redmi 6/8 64/128/256: Note 12S
+Redmi 8/12/16 256/512/1024: Note 12 Turbo, K Pad
+Redmi 4/6 128/256: 17, 17 5G
+Redmi 4 64/128: 17C, 17C 5G, A7 Pro, A7 Pro 5G, A4
+Redmi 4/6 64/128: 15A, 14C 5G, Pad SE 8.7, Pad SE 8.7 4G
+Redmi 4/6/8/12 128/256: 15R
+Redmi 4 128: 13R, A3 Pro
+Redmi 3/4/6 32/64/128: 12C
+Redmi 3 64: A7
+Redmi 3/4/6 64/128: A5, A3
+Redmi 3/4 64/128: A3x
+Redmi 2/3 32/64: A2 Plus
+Redmi 2/3 32: A2
+Redmi 12/16 256/512/1024: Turbo 5 Max, Turbo 4 Pro, Turbo 3, K90 Pro Max, K90 Max, K90, K80 Ultra, K80 Pro, K80, K70, K70E
+Redmi 12/16 256/512: Turbo 5, Turbo 4, K100 Pro Max, K100 Pro, K100, K90 Ultra
+Redmi 12/16/24 256/512/1024: K70 Ultra, K70 Pro, K60 Ultra
+Redmi 4/6/8 128: Pad SE
+Xiaomi 12/16 256/512/1024: 18 Pro Max, 18 Pro, 18, 18 Fold, 17 Pro, 17, 15 Ultra, 15 Pro, 15, 14 Ultra, 14 Pro, 13T Pro, 13 Ultra, Mix Flip 2, Mix Flip, Mix Fold 4, Mix Fold 3, Civi 3, Pad 7 Ultra
+Xiaomi 12 256/512/1024: 17T Pro, 15T Pro, 14T Pro
+Xiaomi 12 256/512: 17T, 15T
+Xiaomi 12/16 512/1024: 17 Ultra, 17 Pro Max
+Xiaomi 12/16 256/512: 17 Max, Civi 5 Pro, Civi 4 Pro
+Xiaomi 16 512/1024: 15S Pro
+Xiaomi 8/12 256/512: 14T, 14 Civi, Pad Mini
+Xiaomi 8/12/16 256/512/1024: 14, Pad 9 Pro Max, Pad 7S Pro, Pad 6S Pro, Pad 6 Max
+Xiaomi 8/12 256: 13T
+Xiaomi 8/12 128/256/512: 13 Pro, 13, Pad 8, Pad 7 Pro, Pad 6 Pro
+Xiaomi 8 128/256: 13 Lite
+Xiaomi 8/12 128/256: Pad 9, Pad 7
+Xiaomi 8/12/16 128/256/512: Pad 8 Pro
+Xiaomi 6/8 128/256: Pad 6
+Poco 12 256/512: X8 Pro Max, F9 Pro, F8 Pro, F7 Pro, F7
+Poco 8/12 256/512: X8 Pro, X8s, X7 Pro, X6 Pro, X6, F6, F5 Pro, M8 Pro, M6 Pro
+Poco 6/8/12 128/256: X8
+Poco 8 128/256: X8 Power, Pad 5G
+Poco 8/12 128/256/512: X7
+Poco 8/12 128/256: X6 Neo
+Poco 6/8 128/256: X5 Pro, X5, M8s, M7, M7 5G, C95 Pro, C85, C85 5G, C75
+Poco 12/16 256/512/1024: F9 Ultra, F6 Pro
+Poco 12/16 256/512: F8 Ultra, F7 Ultra
+Poco 8/12 256: F5
+Poco 6/8 128/256/512: M8
+Poco 4/6 128: M8x
+Poco 6/8 128: M8 Power, M6 Plus
+Poco 6/8/12 128/256/512: M7 Pro
+Poco 4/6/8 128: M7 Plus
+Poco 4/6/8 64/128/256: M6 Pro 5G
+Poco 4/6/8 128/256: M6, M6 5G, C65
+Poco 4 64/128: C85x
+Poco 4 64/128/256: C81 Pro
+Poco 4 64: C81, C75 5G, C51
+Poco 3 64: C81x
+Poco 4/6 64/128: C71, C61, C55
+Poco 2/3 32: C50
+Poco 8 256/512: Pad X1
+Poco 8 256: Pad M1, Pad
+Vivo 8/12 128/256/512: V80, V50, V50 Lite, V40, V30, V29, Y600 Pro, Y500 Pro, Y500, Y500i, Y300 Pro Plus, Y300 Pro, Y300, Y300t, Y200 GT, Y200, Y200t, Y100, X90, Pad 3, Pad 2, Pad Air
+Vivo 8 128/256: V80 FE, V50e, V40e, V40 Lite, V30e, Y400 Pro, Y400, Y400 5G, Y100A, Y39 5G, Y31 Pro 5G, Y27s, T3 Pro, T3, T2 Pro, S2
+Vivo 6/8 128/256: V80 Lite 5G, Y31d, Y29s 5G, Y19s Pro, Y19s GT 5G, T5x, T4x, T2, Pad SE
+Vivo 8/12 256/512: V70, V70 Elite, V70 FE, V60 Lite 5G, V50 Lite 5G, V40 Pro, V40 Lite 5G, V30 Pro, Y300 GT, Y300i, Y200 Plus, Y200i, Y100t, X90 Pro, X90s, T4 Ultra, S70, S17 Pro, S17
+Vivo 8/12/16 128/256/512: V60, Pad 5 Pro, Pad 5, Pad 3 Pro
+Vivo 8/12 128/256: V60e, V30 Lite, V29e, V29 Lite 5G, V27 Pro, V27, V27e, Y78 Plus, Y78, Y78t, T5 Pro, T4 Pro, T4, T4R, T3 Ultra, S17e
+Vivo 8/12 256: V60 Lite, V30 Lite 5G, V29 Pro, Y77t
+Vivo 8 256: V40 SE, Y38 5G, Y37 Pro, Y36 5G, Y28s 5G
+Vivo 6 128/256: Y600i
+Vivo 8 128: Y300 Plus, Y200 Pro, Y100 5G, Y58
+Vivo 6/8 128: Y200e, Y27, S2 FE
+Vivo 12 512: Y100i, S17t
+Vivo 4/8 128: Y56
+Vivo 4/6/8/12 128/256: Y37, Y31 5G, Y31
+Vivo 4/6/8 128/256: Y37m, Y29, Y29 5G, Y28, Y21d, T4 Lite, T3x, T2x
+Vivo 4/8 128/256: Y36
+Vivo 4 128: Y36i, Y18t
+Vivo 4/6/8 64/128/256: Y32, Y18
+Vivo 4/6 64/128: Y31s 5G, Y19s, Y19s 5G, Y17s, Y11d, Y11
+Vivo 6/8 256: Y29t 5G
+Vivo 4/6/8 128: Y28 5G
+Vivo 4 64/128: Y28e 5G, Y05, Y03, Y03t, Y02t
+Vivo 4/6 128: Y27 5G, T3 Lite
+Vivo 4/6/8 64/128: Y21 5G, Y19 5G
+Vivo 4 64: Y19e, Y18e, Y18i, Y05e, Y04s, T5e
+Vivo 4/6 64/128/256: Y04
+Vivo 12/16 256/512/1024: X500 Pro Max, X300 Ultra, X300 Pro, X300, X300s, X200 Ultra, X200 Pro, X200 Pro Mini, X200, X200s, X100 Ultra, X100 Pro, X100, X100s Pro, X100s, X Fold 6, X Fold 5, X Fold 3
+Vivo 12 256/512/1024: X500 Pro, X500
+Vivo 12 256/512: X300 FE, X200T, X Fold 2, X Flip, S18e
+Vivo 12/16 256/512: X200 FE, S60, S50 Pro Mini, S50, S30 Pro Mini, S30, S20 Pro, S18 Pro
+Vivo 16 512/1024: X Fold 3 Pro
+Vivo 6/8/12 128/256: T5
+Vivo 8/12/16 256/512: S20, S19 Pro, S19, S18
+Realme 8/12 128/256/512: 16 Pro Plus, 15 Pro, 15, 14 Pro Plus, 13 Pro, 12 Plus, GT 7T, GT 6T, Neo 7x, P4 Pro, P3 Ultra, P2 Pro
+Realme 8/12 128/256: 16 Pro, 15T, 15 Lite, 14 Pro, 14T, 13 Plus, 12 Pro Plus, 11, P4 Power, P4s, P3 Pro, P1 Speed, Narzo 80 Pro
+Realme 8/12 256: 16
+Realme 6/8 128/256: 16T, 15x, 14x, 12 Lite, 11 5G, C85 Pro, C85, C75, C75x, C65, C63, P4, P4x 5G, P3, P1, V70, V70s, V60, V60s, V50, V50s
+Realme 4/6 128/256: 16x, C100x, P4R
+Realme 8 128/256: 14 Pro Lite, 13, 13 5G, 12 Pro, C85 5G, P1 Pro, V30t, Narzo 70 Pro, Narzo 60, Narzo Power, Pad 3, Pad 2
+Realme 8/12 256/512: 14, 13 Pro Plus, 11 Pro
+Realme 6/8 128/256/512: 12
+Realme 6/8 128: 12 5G, 11x, P3x, V30, Narzo 90, Narzo 80x, Narzo 70
+Realme 4/6/8/12 128/256/512: 12x
+Realme 12 256/512/1024: 11 Pro Plus
+Realme 4/8 128/256: 10T
+Realme 4/6/8 128/256: C100, C67, Narzo 90x
+Realme 4/6 128: C100 5G, C67 5G, Note 70, P3 Lite, P3 Lite 5G, Narzo 70x, Narzo 60x, Narzo N65
+Realme 4/6 64/128/256: C100i, Narzo 100x
+Realme 4/6 64/128: C83 5G, C65 5G, P4 Lite, Narzo 100 Lite, Narzo 80 Lite, Narzo 80 Lite 5G, Narzo N61, Narzo N53
+Realme 4/6/8 64/128/256: C75 5G, C71, C61, C55, C53, Note 60, P4x
+Realme 4 64/128: C73 5G, C51, C01, Note 80, P4s Lite, Narzo N63
+Realme 4/6/8 128: C63 5G
+Realme 6 128: C51s
+Realme 4 64/128/256: Note 70T
+Realme 4 64: Note 60x
+Realme 3/4 64/128/256: Note 50
+Realme 12/16 256/512/1024: GT 8 Pro, GT 8, GT 5 Pro, GT Neo 6, Neo 8, Neo 7
+Realme 12/16/24 256/512/1024: GT 7 Pro, GT 5
+Realme 8/12/16 256/512/1024: GT 7, GT 6, GT Neo 5, GT Neo 5 SE
+Realme 12/16 256/512: GT 7 Pro Racing, Neo 7 Turbo
+Realme 8/12/16 128/256/512/1024: GT 3
+Realme 8/12/16 256/512: GT Neo 6 SE, Neo 7 SE
+Realme 12 256/512: V60 Pro
+Realme 6/8/12 128/256: Narzo 70 Turbo
+Realme 8/12 128/256/1024: Narzo 60 Pro
+Realme 4/6/8 64/128: Narzo N55
+Realme 4/8 128: Pad 2 Lite
+Infinix 6/8 128/256: Hot 70 Pro, Hot 60, Note 50x
+Infinix 4/6/8 128/256: Hot 70, Hot 60i, Hot 50, XPad 30 Pro
+Infinix 8 128/256: Hot 60 Pro Plus, Hot 60 Pro, Hot 50 Pro Plus, Hot 50 Pro, Hot 40 Pro, Hot 40, Note 60, Note Edge, Note 50s, Note 30 Pro, Note 30, Note 12 2023, GT 30
+Infinix 6/8 128: Hot 60 5G Plus
+Infinix 4/6 128/256: Hot 50i
+Infinix 4/8 128: Hot 50 5G, Hot 30 5G, Smart 10 Plus
+Infinix 4/8 128/256: Hot 40i, Hot 30, Note 30 5G, XPad 20 Pro, XPad
+Infinix 4/8 64/128: Hot 30i, Hot 30 Play, Smart 8 Pro
+Infinix 12 256/512: Note 60 Ultra, GT 50 Pro, Zero 40 5G
+Infinix 8/12 256: Note 60 Pro, Note 50 Pro, Note 40 Pro, Note 40x, Note 40 Racing Edition, GT 20 Pro, Zero 30
+Infinix 12 256: Note 50 Pro Plus, Note 40 Pro Plus, Note 30 VIP
+Infinix 8 256: Note 50, Note 40 Pro 5G, Note 40, Note 40s, Note 30i, GT 10 Pro, Zero 5G 2023, XPad GT
+Infinix 8/12 256/512: Note 40 5G, GT 30 Pro, Zero 40
+Infinix 4 128: Note 12i
+Infinix 4 64/128: Smart 20, Smart 20e, Smart 8 Plus
+Infinix 3 64: Smart 20 HD, Smart 8 HD
+Infinix 3/4 64/128/256: Smart 10
+Infinix 2 64: Smart 10 HD, Smart 7 HD
+Infinix 3/4 64/128: Smart 9
+Infinix 3/4 64: Smart 9 HD, Smart 7
+Infinix 3/4/8 64/128: Smart 8
+Infinix 8 512: Zero Flip
+Infinix 8/12 128/256: Zero 30 5G
+iQOO 12/16 256/512/1024: 16, 15, 13, 12, 11S, Neo 11, Neo 10 Pro Plus, Neo 10 Pro, Neo 9s Pro Plus, Neo 9s Pro, Neo 9, Z11 Turbo
+iQOO 8/12 256: 16s
+iQOO 16/24 256/512/1024: 15 Ultra
+iQOO 8/12 256/512: 15R, Z8
+iQOO 16 256/512/1024: 12 Pro
+iQOO 8/12/16 256/512: 11 Pro, Pad 2 Pro
+iQOO 8/12/16 128/256/512: 11, Neo 10, Pad 5 Pro, Pad 5
+iQOO 8/12 128/256: Neo 10R, Neo 9 Pro, Neo 7 Pro, Neo 7, Z10, Z10R, Z9s Pro, Z9s, Z9x, Z8x
+iQOO 16 256/512: Neo 8 Pro
+iQOO 12/16 256/512: Neo 8, Z10 Turbo Pro, Z10 Turbo Plus, Z10 Turbo, Z9 Turbo Plus, Z9 Turbo
+iQOO 6/8/12/16 128/256/512: Z11
+iQOO 8/12 128/256/512: Z11s, Z9, Pad 2, Pad
+iQOO 6/8 128/256: Z10x
+iQOO 4/6/8 128/256: Z10 Lite
+iQOO 4/6 128: Z9 Lite
+iQOO 8 128/256: Z7 Pro
+iQOO 6/8 128: Z7s
+iQOO 6/8/12 128/256: Z7, Z7x
+iQOO 4/6/8 128: Z7i
+Tecno 8/12 256/512: Camon 50 Ultra, Camon 50 Pro, Camon 50 Pro 5G, Camon 30 5G, Pova 8 Pro
+Tecno 8 256: Camon 50, Camon 30S Pro, Camon 20 Pro, Camon 20 Pro 5G, Camon 20, Spark 20 Pro Plus, Spark 20 Pro, Spark 20 Pro 5G, Phantom V Flip 2, Phantom V Flip, Phantom X2
+Tecno 8 128/256: Camon Slim, Camon Slim 5G, Camon 40, Camon 20s Pro, Spark Slim, Spark 40 Pro Plus, Spark 40 Pro, Spark 30 Pro, Spark 10 Pro, Pova Curve 2, Pova Slim, Pova 7, Pova 7 5G, Pova 6 Neo, Pova 5 Pro, Pova 5, MegaPad 11
+Tecno 12 256: Camon 40 Premier, Phantom X2 Pro
+Tecno 8/12 256: Camon 40 Pro, Camon 40 Pro 5G, Camon 30, Pova 7 Ultra, Pova 6 Pro, Pova 6
+Tecno 12 512: Camon 30 Premier, Phantom V Fold 2
+Tecno 12 256/512: Camon 30 Pro, Phantom V Fold
+Tecno 6/8 128/256: Camon 30S, Spark 50 Pro, Spark 30 5G, Pova 8, Pova 6 Neo 5G
+Tecno 8 512: Camon 20 Premier
+Tecno 4/6/8 128/256: Spark 50, Spark 50 5G, Spark 40, Spark 30C
+Tecno 6/8 128: Spark 50s, Pova Curve
+Tecno 4 64/128/256: Spark 50C
+Tecno 4/8 128/256: Spark 40 5G, Spark 40C, Spark 30, Spark 20, MegaPad SE
+Tecno 4 64/128: Spark 30C 5G, Spark Go 3, Pop 20, Pop 9 5G
+Tecno 4/8 128: Spark 20C, Spark 10C, Pova Neo 3
+Tecno 4 256: Spark 20P
+Tecno 8 128: Spark 10
+Tecno 4/8 64/128/256: Spark 10 5G
+Tecno 3/4 64/128/256: Spark Go 2
+Tecno 3/4 64/128: Spark Go 1, Spark Go 2024, Pop 9, Pop 8
+Tecno 3 64: Spark Go 1S
+Tecno 3/4 32/64: Spark Go 2023
+Tecno 4/6 64/128: Pop X
+Tecno 2/3 64: Pop 7 Pro
+Tecno 2 64: Pop 7
+Tecno 8/12 128/256: Pova 7 Pro
+Honor 8/12 256/512: X9e Pro, X9c, 600, Magic Vs, Power, X70i, X60i, Play 70 Plus
+Honor 12 256/512: X9d, Power 2, X50i Plus, X40 GT Racing, Play 60 Plus
+Honor 8/12 256: X9c Smart, X9b, 600 Lite, 400 Lite, X50i, Play 50 Plus
+Honor 6/8 128/256: X9a, X7e Plus, X7e Plus 5G, X7d, X7b, X6c, Magic 5 Lite, Play 50, Play 40, Pad X9a
+Honor 6 256: X8e
+Honor 8 128/256: X8d
+Honor 6/8 128/256/512: X8c
+Honor 8 128/256/512: X8b
+Honor 6/8 128: X8a
+Honor 6 128/256: X7e
+Honor 6 128: X7d 5G
+Honor 4/6/8 128/256/512: X7c
+Honor 4/8 256: X7c 5G
+Honor 8 256: X7b 5G, 200 Lite, 90 Lite, Magic 6 Lite
+Honor 4/6 128: X7a, X6a
+Honor 4 128: X6e, X5b Plus, 600 Smart, 90 Smart
+Honor 4/6 128/256: X6d 5G, X6b, X6b 5G
+Honor 4 64: X5d, X5b, X5 Plus
+Honor 4/6 64/128/256: X5c Plus, Play 10A
+Honor 4 64/128: X5c, Play 20A, Pad X8a
+Honor 2 32: X5
+Honor 12/16 256/512: 600 Pro, 500, 300 Pro, 100, 90 Pro, Magic 6, Magic Vs2, Win 2 RT, Win Turbo, X60 GT
+Honor 8 512: 600e
+Honor 12/16 256/512/1024: 500 Pro, 400 Pro, 200 Pro, 100 Pro, Magic 9 Pro Max, Magic 9, Magic 8 Pro, Magic 8, Magic 8 Pro Air, Magic 7 Pro, Magic 7, Magic 6 Pro, Magic V5, Magic V3, Magic Vs3, Magic V Flip 2, Magic V Flip, Win 2, Win, Win RT, GT Pro, GT, X50 GT
+Honor 8/12/16 256/512: 400, 300, 200, 90, Magic 5 Pro, Magic 5, MagicPad 3, MagicPad 13
+Honor 4/6/8 128/256: 400 Smart, Play 80, Pad X8 Pro
+Honor 12/16 512/1024: 300 Ultra, Robot Phone
+Honor 4 256: 200 Smart
+Honor 12/16/24 256/512/1024: 90 GT
+Honor 8 256/512: Magic 8 Lite
+Honor 6/8/12 256/512: Magic 7 Lite
+Honor 16/24 512/1024: Magic 7 RSR
+Honor 16 512/1024: Magic 6 Ultimate, Magic V6
+Honor 24 1024: Magic 6 RSR
+Honor 16 512: Magic 5 Ultimate
+Honor 16 256/512/1024: Magic V2
+Honor 16 1024: Magic V2 RSR
+Honor 16 256/512: V Purse
+Honor 8/12 128/256/512: X80 Pro Max, X80i, X70, X60 Pro, X60, Pad 10, Pad 9, Pad V9
+Honor 12 256: X50 Pro
+Honor 8/12/16 128/256/512: X50
+Honor 6/8/12 128/256: Play 80 Plus, Play 60, Pad 20
+Honor 8/12/16 256/512/1024: MagicPad 2
+Honor 4/6/8 128: Pad X9
+Honor 4/6 64/128: Pad X7
+iPhone 12 256/512/1024/2048: 18 Pro Max, 18 Pro, Duo, 17 Pro Max
+iPhone 12 256/512/1024: 17 Pro, Air
+iPhone 8 256/512: 17, 17e
+iPhone 8 256/512/1024: 16 Pro Max, 15 Pro Max
+iPhone 8 128/256/512/1024: 16 Pro, 15 Pro
+iPhone 8 128/256/512: 16 Plus, 16, 16e
+iPhone 6 128/256/512: 15 Plus, 15
+Nokia - -: 105, 105 4G, 106, 106 4G, 108 4G, 110, 110 4G, 125 4G, 130, 130 Music, 150, 150 Music, 215 4G, 225 4G, 230, 235 4G, 2660 Flip, 3210, 5310, 6310
+Nokia 3/4 64/128: C32
+Nokia 2/3 64: C22, C12 Pro
+Nokia 2 32: C12 Plus, C02
+Nokia 2 64: C12
+Nokia 3 32: C110, C210, C300
+Nokia 4/6 128: G42
+Nokia 4 64/128: G22
+Nokia 4 128: G310
+Nokia 6 128: XR21
+HMD 3/4/6 64/128: Vibe
+HMD 4 128/256: Luma
+HMD 12 256: Ivalo XE
+HMD 4 256: Aura 2
+HMD 4 64: Aura, Arc
+HMD 2 32: Key
+HMD 4/6/8 128/256: Fusion
+HMD 8/12 128/256: Skyline
+HMD 8 256: Crest Max
+HMD 6 128: Crest, XR21
+HMD 4/6/8 128: Pulse Pro, Pulse Plus
+HMD 4/6 64: Pulse
+HMD - -: 105, 110, Barbie Phone
+`;
+
   /** كل سطر: الكلمة زي ما هي في الأسامي، وبعدها اللي ممكن تتكتب بيه. */
   const WORDS = `
 samsung سامسونج سامسونغ سمسونج سامسنج سامسونك سمسنج
@@ -1244,7 +1594,33 @@ q كيو
     return found.length === 1 && plain(found[0]) === query ? [] : found;
   }
 
-  const api = { match, names: () => catalog().map(item => item.name) };
+  let SPECS_OF = null;
+  /**
+   * المساحات والرامات اللي الجهاز نزل بيها، بالجيجا. "A56 5G" هو "A56" لو مفيش غيره. والموديل اللي عند كذا ماركة ("A5") بياخد
+   * مقاساتهم كلهم.
+   * @returns {{storages: number[], rams: number[]} | null} null لو الجهاز مش معروف أو مقاساته مش معروفة.
+   */
+  function specs(name) {
+    const all = catalog(), typed = entry(name), last = typed.words[typed.words.length - 1];
+    if (!typed.words.length) return null;
+    if (typed.words.includes('tv')) return { storages: [], rams: [] };
+    if (!SPECS_OF) {
+      const gigas = text => text === '-' ? [] : text.split('/').map(Number);
+      SPECS_OF = new Map(list(SPECS).flatMap(line => {
+        const [sizes, models] = line.split(': '), [brand, rams, storages] = sizes.split(' ');
+        return models.split(', ').map(model => [`${brand} ${model}`, { storages: gigas(storages), rams: gigas(rams) }]);
+      }));
+    }
+    const sameAs = key => { const exact = all.filter(item => item.key === key); return exact.length || typed.start ? exact : all.filter(item => item.bare === key); };
+    let same = sameAs(typed.key);
+    if (!same.length && (last === '4g' || last === '5g')) same = sameAs(typed.words.slice(0, -1).join(''));
+    const found = same.map(item => SPECS_OF.get(item.name));
+    if (!found.length || found.includes(undefined)) return null;
+    const join = part => [...new Set(found.flatMap(one => one[part]))].sort((a, b) => a - b);
+    return { storages: join('storages'), rams: join('rams') };
+  }
+
+  const api = { match, specs, names: () => catalog().map(item => item.name) };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Devices = api;
 })(typeof globalThis !== 'undefined' ? globalThis : window);
@@ -3285,13 +3661,15 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
 
     const spec = (title, control) => h('label', {}, h('span', {}, title), control);
     /** خانة «نوع الجهاز»: مع أول حروف بيظهر تحتها الموديلات (devices.js)، وقبل الكتابة آخر أسامي اتسجلت. @returns المربع كله، و input هي الخانة. */
-    const deviceName = (known, value) => {
+    const MORE = 'more';
+    /** @param named بتتنادى كل ما الاسم يتغير. */
+    const deviceName = (known, value, named) => {
       const id = `list${++fieldCount}`, list = h('div', { id, role: 'listbox', 'aria-label': 'موديلات الأجهزة', hidden: true, onmousedown: event => event.preventDefault() });
       const close = () => { list.hidden = true; control.setAttribute('aria-expanded', 'false'); };
       const open = () => {
         const names = control.value.trim() ? Devices.match(known, control.value) : known.slice(0, 6);
         if (!names.length) return close();
-        fill(list, names.map(name => h('button', { type: 'button', role: 'option', tabindex: -1, dir: 'auto', onclick: () => { control.value = name; close(); control.blur(); changed(); } }, name)));
+        fill(list, names.map(name => h('button', { type: 'button', role: 'option', tabindex: -1, dir: 'auto', onclick: () => { control.value = name; named(); close(); control.blur(); changed(); } }, name)));
         list.hidden = false;
         list.scrollTop = 0;
         control.setAttribute('aria-expanded', 'true');
@@ -3308,10 +3686,40 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       const watching = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
       const control = input({
         maxlength: 80, placeholder: 'نوع الجهاز', 'aria-label': 'نوع الجهاز', role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': id, 'aria-expanded': 'false', value,
-        oninput: () => { open(); changed(); }, onblur: () => { close(); if (watching) watching.disconnect(); },
+        oninput: () => { named(); open(); changed(); }, onblur: () => { close(); if (watching) watching.disconnect(); },
         onfocus: () => { if (!control.value) open(); const body = list.closest('.body'); if (watching && body) watching.observe(body); },
       });
       return { input: control, el: h('div', { class: 'names' }, control, list) };
+    };
+    /**
+     * خانة المساحة أو الرام: قايمتها المتاح للجهاز المكتوب بس، و«مقاس تاني…» بيظهر الباقي. لو الجهاز مش معروف بتبقى كل المقاسات.
+     * الاختيار اللي مش موجود في الجهاز الجديد بيتشال، ولو الاسم رجع بيرجع.
+     */
+    const specBox = (all, picked, available) => {
+      let pickedFrom = available, showsAll = false;
+      const isSame = (one, other) => String(one) === String(other);
+      const show = value => {
+        const isLimited = available && !showsAll, items = all.filter(item => !isLimited || item.id === null || available.includes(item.id) || String(item.id) === value);
+        fill(control, items.map(item => h('option', { value: item.id === null ? '' : item.id }, item.name)), isLimited && h('option', { value: MORE }, 'مقاس تاني…'));
+        control.value = value;
+      };
+      const control = h('select', { class: 'input', onchange: () => {
+        if (control.value !== MORE) [picked, pickedFrom] = [control.value, available];
+        else {
+          showsAll = true;
+          show(picked);
+          // قايمة الأندرويد لازم تتقفل الأول، وإلا بتفضل محتاجة دوستين. والموبايل القديم مابيعرفش يفتحها لوحده، فبتستنى دوسة.
+          setTimeout(() => { try { control.showPicker(); } catch { control.focus(); } }, 100);
+        }
+        changed();
+      } });
+      show(picked);
+      const offer = sizes => {
+        if (isSame(sizes, available)) return;
+        [available, showsAll] = [sizes, false];
+        show(!sizes || !picked || sizes.includes(Number(picked)) || isSame(sizes, pickedFrom) ? picked : '');
+      };
+      return { control, offer };
     };
     /** مربع جهاز أو صنف، ومعاه زرار يشيله. */
     const boxOf = (rows, row, head, title, ...parts) => h('div', { class: 'device' },
@@ -3430,11 +3838,11 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
           row.quantity = input({ class: 'input number', inputmode: 'numeric', maxlength: 5, value: given ? given.quantity : '1', oninput: () => { check(); changed(); } });
           row.price = isPriced && grouped(input({ class: 'input number', inputmode: 'decimal', maxlength: 14, placeholder: device && device.lastPrice ? `كان ${device.lastPrice}` : '', value: given ? given.price : '' }));
           if (!device) {
-            row.head = deviceName(known, given ? given.name : '');
+            const { name, storage, ram } = given || { name: '' }, sizes = () => Devices.specs(row.name ? row.name.value : name) || { storages: null, rams: null }, atOpen = sizes();
+            const storages = specBox(choices.storages, textOf(storage), atOpen.storages), rams = specBox(choices.rams, textOf(ram), atOpen.rams);
+            row.head = deviceName(known, name, () => { const now = sizes(); storages.offer(now.storages); rams.offer(now.rams); });
             row.name = row.head.input;
-            row.storage = h('select', { class: 'input', onchange: changed }, choices.storages.map(s => h('option', { value: s.id === null ? '' : s.id }, s.name)));
-            row.ram = h('select', { class: 'input', onchange: changed }, choices.rams.map(r => h('option', { value: r.id === null ? '' : r.id }, r.name)));
-            if (given) [row.storage.value, row.ram.value] = [textOf(given.storage), textOf(given.ram)];
+            [row.storage, row.ram] = [storages.control, rams.control];
           }
           row.el = boxOf(rows, row, device ? h('b', {}, device.label) : row.head.el, device ? device.label : 'الجهاز',
             !device && h('div', { class: isPriced ? 'specs two' : 'specs' }, spec('المساحة', row.storage), spec('الرام', row.ram), !isPriced && spec('العدد', row.quantity)),
