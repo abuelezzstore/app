@@ -83,6 +83,7 @@ button:disabled { opacity: .5; }
 .wide { width: 100%; }
 .wide.last { margin-top: 18px; }
 .wide.next { margin-top: 10px; }
+.wide.top { margin-bottom: 14px; }
 
 /* القوايم: سطور بخط رفيع بينها، من غير مربعات */
 .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: 22px; font-size: 17px; }
@@ -250,6 +251,12 @@ textarea.input { min-height: 52px; resize: none; }
 .device header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .device header > * { flex: 1; }
 .device header .remove { flex: none; min-width: 44px; min-height: 44px; border: 0; border-radius: 10px; background: none; color: var(--Muted); display: grid; place-items: center; }
+/* الموديلات اللي بتظهر تحت خانة الجهاز وانت بتكتب */
+.names { position: relative; min-width: 0; }
+.names > div { position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 3; max-height: 290px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--Line); border-radius: 12px; background: var(--Paper); box-shadow: 0 10px 24px #0004; }
+.names button { display: block; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; background: none; color: var(--Text); text-align: right; overflow-wrap: anywhere; }
+.names button + button { border-top: 1px solid var(--Rule); }
+.names button:active { background: var(--Band); }
 .device .specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .device .specs.two { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .device .specs span { display: block; font-size: 14px; color: var(--Muted); }
@@ -978,7 +985,273 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
 
 </script>
 <script type="later">
-// التقارير اللي بتتبعت أو بتتطبع من الموبايل: ملخص اليوم، وتقرير الشهر، وكشف التاجر، وتقرير الفيز. بتترسم هنا على الموبايل نفسه، فبتشتغل والكمبيوتر مقفول برضه.
+// الموديلات اللي بتظهر تحت خانة «نوع الجهاز» مع أول حروف. برنامج الكمبيوتر بيقرا نفس القوايم من الملف ده (Services/DeviceCatalog.cs)،
+// والبحث مكتوب مرتين بنفس الخطوات، واختبار «موديلات_الموبايل_هي_موديلات_الكمبيوتر» بيقارن بينهم. فأي تعديل في خطوات البحث يتعمل في الاتنين.
+(function (root) {
+  'use strict';
+
+  /** من يناير 2023 لحد ديسمبر 2026. موديل جديد: زوّده في سطر ماركته، والأحدث الأول. «+» بتتكتب Plus عشان ماتتنطش من مكانها جنب العربي.
+   *  الشاشات (TV) آخر حاجة: الموديل وبعده مقاساته، وكل مقاس بيبقى اسم لوحده («U8000H 43/55» يعني Samsung TV 43 U8000H و Samsung TV 55 U8000H). */
+  const DEVICES = `
+Samsung: A57, A37, A27, A18, A08, A07s, A07, A07 5G, A56, A36, A26, A17, A17 5G, A16, A16 5G, A06, A06 5G, A55, A35, A25, A15, A15 5G, A05s, A05, A54, A34, A24, A14, A14 5G
+Samsung: S26 Ultra, S26 Plus, S26, S26 FE, S25 Ultra, S25 Plus, S25, S25 Edge, S25 FE, S24 Ultra, S24 Plus, S24, S24 FE, S23 Ultra, S23 Plus, S23, S23 FE
+Samsung: Z Fold 8 Ultra, Z Fold 8, Z Flip 8, Z TriFold, Z Fold 7, Z Flip 7, Z Flip 7 FE, Z Fold 6, Z Fold SE, Z Flip 6, Z Fold 5, Z Flip 5
+Samsung: M47, M17e, M17, M08, M07, M56, M36, M16, M06, M55, M55s, M35, M15, M05, M54, M44, M34, M14, M14 5G
+Samsung: F70e, F08, F56, F36, F17, F16, F07, F06, F55, F15, F14, F05, F54, F34, F14 5G, F04, C55, XCover 7 Pro, XCover 7
+Oppo: Reno 17 Pro, Reno 17, Reno 16 Pro, Reno 16, Reno 16 F, Reno 16 FS, Reno 16c, Reno 15 Pro Max, Reno 15 Pro, Reno 15 Pro Mini, Reno 15, Reno 15 F, Reno 15 FS, Reno 15c, Reno 14 Pro, Reno 14, Reno 14 F, Reno 14 FS, Reno 13 Pro, Reno 13, Reno 13 F, Reno 13 F 5G, Reno 13 A, Reno 12 Pro, Reno 12, Reno 12 F, Reno 12 F 5G, Reno 12 FS, Reno 12 FS 5G, Reno 11 Pro, Reno 11, Reno 11 F, Reno 11 FS, Reno 11 A, Reno 10 Pro Plus, Reno 10 Pro, Reno 10, Reno 8 T, Reno 8 T 5G
+Oppo: A7 Pro Max, A7 Pro, A6 Max, A6 Pro, A6 Pro 5G, A6, A6 5G, A6x, A6x 5G, A6i, A6s, A6s 5G, A6s Pro, A6s Pro 5G, A6t, A6t 5G, A6t Pro, A6c, A6k, A6 GT, A6L, A5 Pro, A5 Pro 4G, A5, A5 4G, A5x, A5x 4G, A5 Energy, A3 Pro, A3, A3 5G, A3x, A3x 5G, A80, A60, A60 5G, A40, A40m, A2, A2x, A2m, A1, A1x, A1s, A1i, A98, A79 5G, A78, A78 5G, A59 5G, A58, A58 5G, A56s, A38, A18
+Oppo: Find X10 Pro Max, Find X10, Find X10 E, Find X9 Ultra, Find X9 Pro, Find X9, Find X9s Pro, Find X9s, Find X8 Ultra, Find X8 Pro, Find X8, Find X8s Plus, Find X8s, Find X7 Ultra, Find X7, Find X6 Pro, Find X6, Find N6, Find N5, Find N3, Find N3 Flip, Find N2 Flip
+Oppo: F35 Pro, F35, F33 Pro, F33, F31 Pro Plus, F31 Pro, F31, F29 Pro, F29, F27 Pro Plus, F27 Pro, F27, F25 Pro, F23
+Oppo: K15 Pro Plus, K15 Pro, K15, K15x, K15s, K14 Plus, K14, K14x, K14 Lite, K13 Turbo Pro, K13 Turbo, K13, K13x, K12 Plus, K12, K12x, K12s, K11, K11x
+Redmi: Note 18 Pro Max, Note 18 Pro, Note 18, Note 17 Pro Max, Note 17 Pro, Note 17, Note 17 5G, Note 15 Pro Plus, Note 15 Pro, Note 15 Pro 5G, Note 15, Note 15 5G, Note 15 SE, Note 15R, Note 15R Pro, Note 14 Pro Plus, Note 14 Pro, Note 14 Pro 5G, Note 14, Note 14 5G, Note 14S, Note 14 SE, Note 13 Pro Plus, Note 13 Pro, Note 13 Pro 5G, Note 13, Note 13 5G, Note 13R, Note 13R Pro, Note 12 Pro Plus, Note 12 Pro, Note 12 Pro 5G, Note 12, Note 12 5G, Note 12S, Note 12 Turbo, Note 12T Pro, Note 12R, Note 12R Pro
+Redmi: 17, 17 5G, 17C, 17C 5G, 15, 15 5G, 15C, 15C 5G, 15A, 15R, 14C, 14C 5G, 14R, 13, 13 5G, 13C, 13C 5G, 13x, 13R, 12, 12 5G, 12C, 12R, A7 Pro, A7 Pro 5G, A7, A5, A4, A3 Pro, A3, A3x, A2 Plus, A2
+Redmi: Turbo 5 Max, Turbo 5, Turbo 4 Pro, Turbo 4, Turbo 3, K100 Pro Max, K100 Pro, K100, K90 Pro Max, K90 Ultra, K90 Max, K90, K80 Ultra, K80 Pro, K80, K70 Ultra, K70 Pro, K70, K70E, K60 Ultra, K60 Pro, K60, K60E
+Xiaomi: 18 Pro Max, 18 Pro, 18, 18 Fold, 17T Pro, 17T, 17 Ultra, 17 Pro Max, 17 Pro, 17, 17 Max, 15T Pro, 15T, 15 Ultra, 15 Pro, 15, 15S Pro, 14T Pro, 14T, 14 Ultra, 14 Pro, 14, 14 Civi, 13T Pro, 13T, 13 Ultra, 13 Pro, 13, 13 Lite, Mix Flip 2, Mix Flip, Mix Fold 4, Mix Fold 3, Civi 5 Pro, Civi 4 Pro, Civi 3
+Poco: X8 Pro Max, X8 Pro, X8, X8s, X8 Power, X7 Pro, X7, X6 Pro, X6, X6 Neo, X5 Pro, X5, F9 Ultra, F9 Pro, F8 Ultra, F8 Pro, F7 Ultra, F7 Pro, F7, F6 Pro, F6, F5 Pro, F5
+Poco: M8 Pro, M8, M8s, M8x, M8 Power, M7 Pro, M7, M7 5G, M7 Plus, M6 Pro, M6 Pro 5G, M6, M6 5G, M6 Plus, C95 Pro, C85, C85 5G, C85x, C81 Pro, C81, C81x, C75, C75 5G, C71, C65, C61, C55, C51, C50
+Vivo: V80, V80 FE, V80 Lite 5G, V70, V70 Elite, V70 FE, V60, V60e, V60 Lite, V60 Lite 5G, V50, V50e, V50 Lite, V50 Lite 5G, V40 Pro, V40, V40e, V40 SE, V40 Lite, V40 Lite 5G, V30 Pro, V30, V30e, V30 Lite, V30 Lite 5G, V29 Pro, V29, V29e, V29 Lite 5G, V27 Pro, V27, V27e
+Vivo: Y600 Pro, Y600i, Y500 Pro, Y500, Y500i, Y400 Pro, Y400, Y400 5G, Y300 Pro Plus, Y300 Pro, Y300 Plus, Y300 GT, Y300, Y300i, Y300t, Y200 Pro, Y200 Plus, Y200 GT, Y200, Y200e, Y200i, Y200t, Y100, Y100 5G, Y100A, Y100i, Y100t, Y78 Plus, Y78, Y78t, Y77t, Y58, Y56
+Vivo: Y39 5G, Y38 5G, Y37 Pro, Y37, Y37m, Y36, Y36 5G, Y36i, Y32, Y32 5G, Y31 Pro 5G, Y31 5G, Y31, Y31d, Y31s 5G, Y29, Y29 5G, Y29s 5G, Y29t 5G, Y28, Y28 5G, Y28s 5G, Y28e 5G, Y27, Y27 5G, Y27s, Y21 5G, Y21d, Y19 5G, Y19e, Y19s Pro, Y19s GT 5G, Y19s, Y19s 5G, Y18, Y18e, Y18i, Y18t, Y17s, Y11d, Y11, Y05, Y05e, Y04, Y04s, Y03, Y03t, Y02t
+Vivo: X500 Pro Max, X500 Pro, X500, X300 Ultra, X300 Pro, X300, X300s, X300 FE, X200 Ultra, X200 Pro, X200 Pro Mini, X200, X200s, X200T, X200 FE, X100 Ultra, X100 Pro, X100, X100s Pro, X100s, X90 Pro, X90, X90s, X Fold 6, X Fold 5, X Fold 3 Pro, X Fold 3, X Fold 2, X Flip
+Vivo: T5 Pro, T5, T5x, T5e, T4 Ultra, T4 Pro, T4, T4x, T4R, T4 Lite, T3 Ultra, T3 Pro, T3, T3x, T3 Lite, T2 Pro, T2, T2x, S70, S60, S50 Pro Mini, S50, S30 Pro Mini, S30, S20 Pro, S20, S19 Pro, S19, S18 Pro, S18, S18e, S17 Pro, S17, S17e, S17t, S2, S2 FE
+Realme: 16 Pro Plus, 16 Pro, 16, 16T, 16x, 15 Pro, 15, 15T, 15x, 15 Lite, 14 Pro Plus, 14 Pro, 14 Pro Lite, 14, 14T, 14x, 13 Pro Plus, 13 Pro, 13 Plus, 13, 13 5G, 12 Pro Plus, 12 Pro, 12 Plus, 12, 12 5G, 12x, 12 Lite, 11 Pro Plus, 11 Pro, 11, 11 5G, 11x, 10T
+Realme: C100, C100 5G, C100i, C100x, C85 Pro, C85, C85 5G, C83 5G, C75, C75 5G, C75x, C73 5G, C71, C67, C67 5G, C65, C65 5G, C65s, C63, C63 5G, C61, C55, C53, C51, C51s, C01, Note 80, Note 70, Note 70T, Note 60, Note 60x, Note 50
+Realme: GT 8 Pro, GT 8, GT 7 Pro, GT 7, GT 7T, GT 7 Pro Racing, GT 6, GT 6T, GT 5 Pro, GT 5, GT 3, GT Neo 6, GT Neo 6 SE, GT Neo 5, GT Neo 5 SE, Neo 8, Neo 7, Neo 7 Turbo, Neo 7 SE, Neo 7x
+Realme: P4 Pro, P4, P4x, P4x 5G, P4 Power, P4 Lite, P4 Lite 5G, P4R, P4s, P4s Lite, P3 Ultra, P3 Pro, P3, P3x, P3 Lite, P3 Lite 5G, P2 Pro, P1 Pro, P1, P1 Speed, V70, V70s, V60 Pro, V60, V60s, V50, V50s, V30, V30t
+Realme: Narzo 100 Lite, Narzo 100x, Narzo 90, Narzo 90x, Narzo 80 Pro, Narzo 80x, Narzo 80 Lite, Narzo 80 Lite 5G, Narzo 70 Pro, Narzo 70 Turbo, Narzo 70, Narzo 70x, Narzo 60 Pro, Narzo 60, Narzo 60x, Narzo N65, Narzo N63, Narzo N61, Narzo N55, Narzo N53, Narzo Power
+Infinix: Hot 70 Pro, Hot 70, Hot 60 Pro Plus, Hot 60 Pro, Hot 60, Hot 60i, Hot 60 5G Plus, Hot 50 Pro Plus, Hot 50 Pro, Hot 50, Hot 50i, Hot 50 5G, Hot 40 Pro, Hot 40, Hot 40i, Hot 30, Hot 30i, Hot 30 Play, Hot 30 5G
+Infinix: Note 60 Ultra, Note 60 Pro, Note 60, Note Edge, Note 50 Pro Plus, Note 50 Pro, Note 50, Note 50s, Note 50x, Note 40 Pro Plus, Note 40 Pro, Note 40 Pro 5G, Note 40, Note 40 5G, Note 40s, Note 40x, Note 40 Racing Edition, Note 30 VIP, Note 30 Pro, Note 30, Note 30 5G, Note 30i, Note 12 2023, Note 12i
+Infinix: Smart 20, Smart 20e, Smart 20 HD, Smart 10 Plus, Smart 10 Pro, Smart 10, Smart 10 HD, Smart 9, Smart 9 HD, Smart 8 Pro, Smart 8 Plus, Smart 8, Smart 8 HD, Smart 7, Smart 7 HD
+Infinix: GT 50 Pro, GT 30 Pro, GT 30, GT 20 Pro, GT 10 Pro, Zero Flip, Zero 40, Zero 40 5G, Zero 30, Zero 30 5G, Zero 5G 2023
+iQOO: 16, 16s, 15 Ultra, 15, 15R, 13, 12 Pro, 12, 11 Pro, 11, 11S, Neo 11 Ultra, Neo 11, Neo 10 Pro Plus, Neo 10 Pro, Neo 10, Neo 10R, Neo 9s Pro Plus, Neo 9s Pro, Neo 9 Pro, Neo 9, Neo 8 Pro, Neo 8, Neo 7 Pro, Neo 7
+iQOO: Z11 Turbo, Z11, Z11s, Z10 Turbo Pro, Z10 Turbo Plus, Z10 Turbo, Z10, Z10x, Z10R, Z10 Lite, Z9 Turbo Plus, Z9 Turbo, Z9s Pro, Z9s, Z9, Z9x, Z9 Lite, Z8, Z8x, Z7 Pro, Z7s, Z7, Z7i, Z7x
+Tecno: Camon 50 Ultra, Camon 50 Pro, Camon 50 Pro 5G, Camon 50, Camon Slim, Camon Slim 5G, Camon 40 Premier, Camon 40 Pro, Camon 40 Pro 5G, Camon 40, Camon 30 Premier, Camon 30 Pro, Camon 30, Camon 30 5G, Camon 30S Pro, Camon 30S, Camon 20 Premier, Camon 20 Pro, Camon 20 Pro 5G, Camon 20s Pro, Camon 20
+Tecno: Spark 50 Pro, Spark 50, Spark 50 5G, Spark 50s, Spark 50C, Spark Slim, Spark 40 Pro Plus, Spark 40 Pro, Spark 40, Spark 40 5G, Spark 40C, Spark 30 Pro, Spark 30, Spark 30 5G, Spark 30C, Spark 30C 5G, Spark 20 Pro Plus, Spark 20 Pro, Spark 20 Pro 5G, Spark 20, Spark 20C, Spark 20P, Spark 10 Pro, Spark 10, Spark 10 5G, Spark 10C
+Tecno: Spark Go 3, Spark Go 2, Spark Go 1, Spark Go 1S, Spark Go 2024, Spark Go 2023, Pop 20, Pop X, Pop 10 Pro, Pop 10, Pop 9, Pop 9 5G, Pop 8, Pop 7 Pro, Pop 7
+Tecno: Pova 8 Pro, Pova 8, Pova Curve 2, Pova Curve, Pova Slim, Pova 7 Ultra, Pova 7 Pro, Pova 7, Pova 7 5G, Pova 6 Pro, Pova 6, Pova 6 Neo, Pova 6 Neo 5G, Pova 5 Pro, Pova 5, Pova Neo 3, Phantom V Fold 2, Phantom V Flip 2, Phantom V Fold, Phantom V Flip, Phantom X2 Pro, Phantom X2
+Honor: X9e Pro, X9d, X9c, X9c Smart, X9b, X9a, X8e, X8d, X8c, X8b, X8a, X7e Plus, X7e Plus 5G, X7e, X7d, X7d 5G, X7c, X7c 5G, X7b, X7b 5G, X7a, X6e, X6d 5G, X6c, X6b, X6b 5G, X6a, X5d, X5c Plus, X5c, X5b Plus, X5b, X5 Plus, X5
+Honor: 600 Pro, 600, 600 Lite, 600 Smart, 600e, 500 Pro, 500, 400 Pro, 400, 400 Lite, 400 Smart, 300 Ultra, 300 Pro, 300, 200 Pro, 200, 200 Lite, 200 Smart, 100 Pro, 100, 90 Pro, 90, 90 Lite, 90 Smart, 90 GT
+Honor: Magic 9 Pro Max, Magic 9, Magic 8 Pro, Magic 8, Magic 8 Lite, Magic 8 Pro Air, Magic 7 Pro, Magic 7, Magic 7 Lite, Magic 7 RSR, Magic 6 Pro, Magic 6, Magic 6 Lite, Magic 6 Ultimate, Magic 6 RSR, Magic 5 Pro, Magic 5, Magic 5 Lite, Magic 5 Ultimate
+Honor: Magic V6, Magic V5, Magic V3, Magic V2, Magic V2 RSR, Magic Vs3, Magic Vs2, Magic Vs, Magic V Flip 2, Magic V Flip, V Purse, Robot Phone, Win 2, Win 2 RT, Win Turbo 2, Win, Win RT, Win Turbo, GT Pro, GT, Power 2, Power
+Honor: X80 Pro Max, X80i, X70, X70i, X60 Pro, X60, X60i, X60 GT, X50 Pro, X50, X50i, X50i Plus, X50 GT, X40 GT Racing, Play 80 Plus, Play 80, Play 70 Plus, Play 70, Play 60 Plus, Play 60, Play 50 Plus, Play 50, Play 40, Play 20A, Play 10A
+iPhone: 18 Pro Max, 18 Pro, Duo, 17 Pro Max, 17 Pro, 17, 17e, Air, 16 Pro Max, 16 Pro, 16 Plus, 16, 16e, 15 Pro Max, 15 Pro, 15 Plus, 15
+Nokia: 105, 105 4G, 106, 106 4G, 108 4G, 110, 110 4G, 125 4G, 130, 130 Music, 150, 150 Music, 215 4G, 225 4G, 230, 235 4G, 2660 Flip, 3210, 5310, 6310
+Nokia: C32, C22, C12 Pro, C12 Plus, C12, C02, C110, C210, C300, G42, G22, G310, XR21
+HMD: Vibe 2, Vibe 5G, Vibe, Luma, Ivalo XE, Aura 2, Aura, Key, Arc, Fusion, Skyline, Crest Max, Crest, Pulse Pro, Pulse Plus, Pulse, XR21, 105, 110, Barbie Phone
+Samsung: Tab S11 Ultra, Tab S11, Tab A11 Plus, Tab A11, Tab S10 Ultra, Tab S10 Plus, Tab S10 FE Plus, Tab S10 FE, Tab S10 Lite, Tab A9 Plus, Tab A9, Tab S9 Ultra, Tab S9 Plus, Tab S9, Tab S9 FE Plus, Tab S9 FE, Tab S6 Lite 2024, Tab Active 5 Pro, Tab Active 5
+Xiaomi: Pad 9 Pro Max, Pad 9 Pro, Pad 9, Pad 8 Pro, Pad 8, Pad 7 Ultra, Pad 7S Pro, Pad 7 Pro, Pad 7, Pad 6S Pro, Pad 6 Max, Pad 6 Pro, Pad 6, Pad Mini
+Redmi: Pad 3, Pad 2 Pro, Pad 2 Pro 5G, Pad 2, Pad 2 4G, Pad 2 SE, Pad 2 SE 4G, Pad Pro, Pad Pro 5G, Pad SE, Pad SE 8.7, Pad SE 8.7 4G, K Pad 2, K Pad
+Poco: Pad X1, Pad M1, Pad C1, Pad 5G, Pad
+Oppo: Pad 6, Pad 5 Pro, Pad 5, Pad 4 Pro, Pad 3 Pro, Pad 3, Pad 2, Pad Air 6, Pad Air 5, Pad Air 2, Pad Mini, Pad SE, Pad Neo
+Realme: Pad 3, Pad 2, Pad 2 Lite
+Honor: MagicPad 3, MagicPad 2, MagicPad 13, Pad 20 Pro, Pad 20, Pad 10, Pad 9, Pad V9, Pad X9b Max, Pad X9a, Pad X9, Pad X8b, Pad X8a, Pad X8 Pro, Pad X7
+Infinix: XPad 30 Pro, XPad 30E, XPad 20 Pro, XPad 20, XPad Edge, XPad GT, XPad
+Vivo: Pad 5 Pro, Pad 5, Pad 3 Pro, Pad 3, Pad 2, Pad SE, Pad Air
+iQOO: Pad 5 Pro, Pad 5, Pad 2 Pro, Pad 2, Pad
+Tecno: MegaPad 11, MegaPad 10, MegaPad Pro, MegaPad SE 2, MegaPad SE, MegaPad 2
+Samsung TV: U8000H 43/50/55/58/65/70/75/85, U9000H 98, M60H 43/50, M70H 43/50/55/65/75/85, M80H 55/65/75/85, M90H 100, QN70H 55/65/75/85, QN80H 65/75/85/100, OLED S85H 55/65/77/83, OLED S90H 55/65/77/83, OLED S95H 65/77/83, R85H 55/65/75/85, R95H 65/75/85, Frame LS03H 55/65/75
+Samsung TV: U8000F 43/50/55/58/65/70/75/85, H5000F 32, F6000F 43, Q6F 55/65/75, Q7F 43/50/55/65/75/85, Q8F 50/55/65/75/85, QN70F 55/65/75/85, QN80F 55/65/75/100, QN85F 55/65/75/85, QN90F 43/50/55/65/75/85/98, QN900F 75/85, OLED S85F 55/65/77/83, OLED S90F 48/55/65/77/83, OLED S95F 55/65/77, Frame LS03F 55/65/75
+Samsung TV: DU7000 43/50/55/60/65/70/75/85, DU8000 43/50/55/65/75/85, DU9000 98, Q60D 50/55/65/75/85, Q70D 55/65/75/85, Q80D 55/65/75, QE1D 55, QN90D 43/50/55/65/75/85/98, QN800D 65/75/85, OLED S90D 55/65/77/83, OLED S95D 65/77, Frame LS03D 55/65/75
+Samsung TV: CU7000 43/50/55/58/65/70/75, CU8000 43/50/55/65/75/85, Q60C 50/55/65/75/85, Q70C 55/65/75/85, Q80C 55/65/75/98, QN85C 55/65/75/85, QN90C 43/50/55/65/75/85, QN700C 55/65, QN800C 65/75/85, OLED S90C 55/65/77, OLED S95C 55/65/77, Frame LS03B 55/65/75, T5300 32/40/43
+LG TV: NU830B 43/50/55/65/75/85, NU840B 43/50/55/65/75/85, NU850B 43/50/55/65/75/85/98, NU8E0B 55/65/75/85, QNED70B 50/55/65/75/85, QNED72B 50/55/65/75/85, QNED7EB 55/65/75/85, QNED7FB 55/65/75/85, QNED84B 55/65/75/85, QNED85B 55/65/75/86/100, OLED B6 48/55/65/77/83, OLED C6 42/48/55/65/77/83, OLED CS6 55/65, OLED G6 55/65/77/83/97, OLED W6 77/83
+LG TV: UA85006 43/50/55/65/75/86, UA84006 43/50/55/65/75, UA85506 60/75, NANO80A 50/55/65/75/86, QNED80A 55/65/75/86, QNED86A 55/65/75/86/100, OLED B5 55/65/77/83, OLED C5 42/48/55/65/77/83, OLED CS5 55/65, OLED G5 55/65/77/83/97
+LG TV: UT80006 43/50/55/65/70/75/86, NANO80T 50/55/65/75/86, QNED80T 55/65/75/86, QNED86T 55/65/75/86, OLED B4 48/55/65/77, OLED C4 42/48/55/65/77/83, OLED CS4 55/65, OLED G4 55/65/77/83/97
+LG TV: UR78006 43/50/55/65/75/86, UR80006 43/50/55/65/70/75/86, NANO77R 50/55/65/75/86, QNED75R 55/65/75, QNED81R 55/65/75/86, OLED A3 48/55/65/77, OLED B3 55/65/77, OLED C3 42/48/55/65/77/83, OLED CS3 55/65, OLED G3 55/65/77/83, LR650B 32, LQ630B 32, LM637B 32, LM6370 43
+`;
+
+  /** كل سطر: الكلمة زي ما هي في الأسامي، وبعدها اللي ممكن تتكتب بيه. */
+  const WORDS = `
+samsung سامسونج سامسونغ سمسونج سامسنج سامسونك سمسنج
+galaxy جالاكسي جلاكسي جالكسي غالاكسي جلكسي
+oppo اوبو ابو
+reno رينو رنو
+find فايند
+redmi ريدمي ردمي رديمي
+xiaomi شاومي شومي شياومي
+poco بوكو
+realme ريلمي ريالمي ريلم
+narzo نارزو
+infinix انفينكس انفنكس اينفنكس اينفينكس انفينيكس انفنيكس
+honor هونر هونور اونر
+magic ماجيك
+iphone ايفون
+apple ابل
+nokia نوكيا
+vivo فيفو ڤيفو
+iqoo ايكو ايكوو
+tecno تكنو تيكنو
+camon كامون كيمون
+spark سبارك اسبارك
+pova بوفا
+pop بوب
+phantom فانتوم
+curve كيرف
+slim سليم
+premier بريمير
+megapad ميجاباد
+tv شاشه تليفزيون تلفزيون تلفاز
+lg الجي
+inch بوصه انش
+oled اوليد
+frame فريم
+note نوت
+pro برو
+max ماكس
+plus بلس بلاس
+ultra الترا
+lite لايت
+mini ميني
+fold فولد
+flip فليب
+hot هوت
+smart سمارت
+zero زيرو
+play بلاي
+power باور
+turbo تربو توربو تيربو
+neo نيو
+air اير
+edge ايدج
+duo ديو
+tab تاب
+pad باد
+music ميوزك
+civi سيفي
+go جو
+mix ميكس
+win وين
+robot روبوت
+a ايه
+s اس
+c سي
+x اكس
+m ام
+f اف
+k كي
+v في
+z زد
+g جي
+t تي
+y واي
+q كيو
+`;
+
+  const MOST = 50;
+  const list = text => text.trim().split('\n');
+  const LATIN = new Map(), SPELLINGS = new Map();
+  for (const line of list(WORDS)) {
+    const [word, ...others] = line.split(' ').map(plain);
+    SPELLINGS.set(word, others);
+    for (const other of others) LATIN.set(other, word);
+  }
+
+  /** زي ArabicText.Normalize في البرنامج. */
+  function plain(text) {
+    return String(text).replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0).replace(/[\u0640\p{Mn}]/gu, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  /** "نوت13 Pro+" بتبقى: نوت، 13، pro، plus. */
+  const split = text => plain(text).replace(/(^|\s)ال جي(?![\u0621-\u064A])/g, '$1lg ').replace(/\+/g, ' plus ').replace(/[^\p{L}\p{N}.]+/gu, ' ').replace(/([\u0621-\u064A])(?=[a-z0-9])|([a-z0-9])(?=[\u0621-\u064A])/g, '$1$2 ').trim().split(' ').filter(Boolean);
+  const latin = words => words.map(word => LATIN.get(word) || word);
+  const isBrand = word => BRANDS.has(word);
+
+  /** الاسم من غير الكلام المتكرر: "سامسونج جالاكسي A15" و"جالاكسي A15" هما "Samsung A15"، و"شاومي ريدمي 13" هي "Redmi 13"، و"شاشة سامسونج 55 بوصة" هي "Samsung TV 55". */
+  function short(words) {
+    if (words.includes('tv')) {
+      const maker = words.find(word => word === 'samsung' || word === 'lg');
+      return [maker, 'tv', ...words.filter(word => word !== maker && word !== 'tv' && word !== 'inch')].filter(Boolean);
+    }
+    return words.filter((word, i) => !(word === 'galaxy' && words.includes('samsung')) && !(word === 'apple' && words[i + 1] === 'iphone') && !(word === 'xiaomi' && /^(redmi|poco)$/.test(words[i + 1])) && !(word === 'vivo' && words[i + 1] === 'iqoo'))
+      .map(word => word === 'galaxy' ? 'samsung' : word);
+  }
+
+  /** كل الكلام اللي ينفع يتكتب للجهاز ده: جالاكسي مع سامسونج، وشاومي مع ريدمي وبوكو، وفيفو مع iQOO، والبوصة مع الشاشات. */
+  function full(words) {
+    const [first] = words;
+    if (words[1] === 'tv') return [...words, 'inch', ...(first === 'lg' ? ['g'] : [])];
+    return first === 'samsung' ? [first, 'galaxy', ...words.slice(1)] : first === 'redmi' || first === 'poco' ? ['xiaomi', ...words] : first === 'iqoo' ? ['vivo', ...words] : first === 'iphone' ? ['apple', ...words] : words;
+  }
+
+  function entry(name) {
+    const words = short(latin(split(name))), start = isBrand(words[0]) ? 1 : 0;
+    return { name, words, start, all: full(words), key: words.join(''), bare: words.slice(start).join('') };
+  }
+
+  /** "U8000H 43/55" بتبقى "43 U8000H" و"55 U8000H"، وأي موديل تاني زي ما هو. */
+  function sizes(model) {
+    const [, name, all] = /^(.+) (\d+(?:\/\d+)*)$/.exec(model);
+    return all.split('/').map(size => `${size} ${name}`);
+  }
+
+  let BRANDS = new Set(), CATALOG = null, BARE = null;
+  function catalog() {
+    if (CATALOG) return CATALOG;
+    const lines = list(DEVICES).map(line => line.split(': '));
+    BRANDS = new Set(lines.map(([brand]) => plain(brand).split(' ')[0]));
+    CATALOG = lines.flatMap(([brand, models]) => models.split(', ').flatMap(model => brand.endsWith(' TV') ? sizes(model) : model).map(model => entry(`${brand} ${model}`)));
+    BARE = new Map();
+    for (const item of CATALOG) BARE.set(item.bare, BARE.has(item.bare) ? null : item);
+    return CATALOG;
+  }
+
+  /** 2 الكلمة بتبدأ باللي اتكتب، و1 الرقم اللي بعد الحرف هو اللي بيبدأ بيه (15 في A15)، و0 لأ. */
+  function starts(word, typed) {
+    if (word.startsWith(typed) || (SPELLINGS.get(word) || []).some(other => other.startsWith(typed))) return 2;
+    const number = word.search(/[0-9]/);
+    return number > 0 && word.slice(number).startsWith(typed) ? 1 : 0;
+  }
+
+  /** ترتيب الجهاز للي اتكتب: 0 هو بالظبط، و1 من أول الاسم أو الموديل، و2 من أول أي كلمة، و3 بالرقم بس، و4 شاشة ومحدش كتب إنه عايز شاشة، و-1 مش هو. */
+  function rank(item, typed, compact) {
+    const place = near(item, typed, compact);
+    return place > 0 && item.words[1] === 'tv' && !typed.some(word => starts('tv', word)) ? 4 : place;
+  }
+  function near(item, typed, compact) {
+    if (item.key === compact || item.bare === compact) return 0;
+    for (let i = 0; i < item.words.length; i++) if (item.words.slice(i).join('').startsWith(compact)) return i <= item.start ? 1 : 2;
+    const left = [...item.all];
+    let isLoose = false;
+    for (const word of typed) {
+      let at = left.findIndex(other => starts(other, word) === 2);
+      if (at < 0) { at = left.findIndex(other => starts(other, word) === 1); isLoose = true; }
+      if (at < 0) return -1;
+      left.splice(at, 1);
+    }
+    return isLoose ? 3 : 2;
+  }
+
+  /**
+   * اللي بيظهر تحت الخانة: الأسامي اللي المحل كتبها قبل كده الأول، وبعدها باقي الموديلات. الجهاز اللي المحل كاتبه بطريقته
+   * مابيتكررش بالاسم التاني، عشان الجرد والأسعار يفضلوا على اسم واحد.
+   * @param known الأسامي المكتوبة قبل كده، الأحدث الأول.
+   */
+  function match(known, text) {
+    const typed = split(text), all = catalog(), query = plain(text);
+    if (!typed.length) return [];
+    const compact = short(latin(typed)).join(''), byKey = new Map(all.map(item => [item.key, item])), hidden = new Set();
+    const mine = known.filter(name => {
+      const own = entry(name), same = byKey.get(own.key) || (own.start === 0 && BARE.get(own.key)) || null;
+      if (same) hidden.add(same);
+      return plain(name).includes(query) || rank(own, typed, compact) >= 0 || (same && rank(same, typed, compact) >= 0);
+    });
+    const others = [[], [], [], [], []];
+    for (const item of all) {
+      const place = hidden.has(item) || known.includes(item.name) ? -1 : rank(item, typed, compact);
+      if (place >= 0) others[place].push(item.name);
+    }
+    const found = [...mine, ...others.flat()].slice(0, MOST);
+    return found.length === 1 && plain(found[0]) === query ? [] : found;
+  }
+
+  const api = { match, names: () => catalog().map(item => item.name) };
+  if (typeof module !== 'undefined') module.exports = api;
+  else root.Devices = api;
+})(typeof globalThis !== 'undefined' ? globalThis : window);
+
+</script>
+<script type="later">
+// التقارير اللي بتتبعت أو بتتطبع من الموبايل: ملخص اليوم، وتقرير الشهر، وكشف التاجر، وتقرير الفيز، وإجمالي الجرد. بتترسم هنا على الموبايل نفسه، فبتشتغل والكمبيوتر مقفول برضه.
 // الورقة بيضا دايمًا بنفس شكل ورق البرنامج، مهما كانت ألوان التطبيق. كل تقرير بيطلع بشكلين من نفس الرسم:
 //   picture  صورة واحدة للواتساب، طولها على قد كلامها
 //   pdf      صفحات A4 مترقمة، للطباعة أو عشان تتبعت ملف
@@ -1149,7 +1422,7 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
     y += page.write(name, RIGHT, y, FULL - 270, { size: 30, bold: true });
     return y + page.write(note, RIGHT, y, FULL - 270, { size: 25, color: MUTED });
   }
-  const under = (page, y) => { page.fill(RULE, EDGE, y + 14, FULL, 2); page.cut(y + 30); return y + 30; };
+  const under = (page, y, gap = 14) => { page.fill(RULE, EDGE, y + gap, FULL, 2); page.cut(y + 2 * gap + 2); return y + 2 * gap + 2; };
 
   const MOST_DETAILS = 12;
   const day = (reply, shop) => sheet((page, logo) => {
@@ -1210,12 +1483,12 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
     page.heads.push(head);
     return {
       y: head.to,
-      /** سطر في الجدول. @param color لون المبلغ. */
-      row(y, { label, note, amount: value, color, total }) {
-        page.write(value, amount, y, room, { size: 27, color, bold: !!color });
+      /** سطر في الجدول. @param color لون المبلغ. @param gap المسافة تحت السطر. */
+      row(y, { label, note, amount: value, color, total, gap }) {
+        const side = y + page.write(value, amount, y, room, { size: 27, color, bold: !!color });
         page.write(total, EDGE, y, room, { size: 27, bold: true, left: true });
         y += page.write(label, RIGHT, y, RIGHT - amount - 20, { size: 27, bold: true });
-        y = under(page, y + page.write(note, RIGHT, y, RIGHT - amount - 20, { size: 23, color: MUTED }));
+        y = under(page, Math.max(side, y + page.write(note, RIGHT, y, RIGHT - amount - 20, { size: 23, color: MUTED })), gap);
         head.until = y;
         return y;
       },
@@ -1275,7 +1548,22 @@ if (Object.keys(localStorage).some(name => name.startsWith('trial:'))) localStor
     return y + 56;
   });
 
-  root.Paper = { day, month, statement, cards };
+  /** أكتر من كده الصورة بتبهت على الواتساب، فالجرد بيتبعت ملف فيه كله. */
+  const MOST_KINDS = 32;
+  /** أطول صورة الموبايل بيعرف يرسمها قدامه. */
+  const MOST_SHOWN = 120;
+  /** كل جهاز موجود، من غير أسعار فينفع يتبعت لأي حد. @param report من stockOf في app.js: headline، و rows {name, specs, count}، و total. */
+  const stock = (report, shop, today) => Object.assign(sheet((page, logo) => {
+    const rows = page.isPicture ? report.rows.slice(0, MOST_SHOWN) : report.rows;
+    let y = title(page, logo, { name: 'إجمالي الجرد', date: `لحد ${today}`, shop, headline: report.headline });
+    const table = columns(page, y, ['الجهاز', 'المواصفات', 'الموجود']);
+    y = table.y;
+    for (const row of rows) y = table.row(y, { label: row.name, amount: row.specs, total: row.count, gap: 9 });
+    if (rows.length < report.rows.length) y += page.write(`وكمان ${report.rows.length - rows.length} نوع، هتلاقيهم كلهم في الملف.`, RIGHT, y, FULL, { size: 25, color: MUTED }) + 16;
+    return ending(page, y, 'إجمالي الأجهزة', report.total);
+  }), { isLong: report.rows.length > MOST_KINDS });
+
+  root.Paper = { day, month, statement, cards, stock };
 })(window);
 
 </script>
@@ -2394,7 +2682,8 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
 
     async stock(read) {
       const { title, rows } = await read('stock');
-      return [title && h('p', { class: 'lead' }, title), searchable(rows, 'دوّر على جهاز', row => line(null, row.name, [row.specs, row.parts.join('، ')], h('b', { class: row.isOut && 'muted' }, row.remaining)),
+      return [title && h('p', { class: 'lead' }, title), inStock(rows).length > 0 && h('button', { class: 'soft wide top', onclick: openStockReport }, icon('send'), 'إجمالي الجرد'),
+      searchable(rows, 'دوّر على جهاز', row => line(null, row.name, [row.specs, row.parts.join('، ')], h('b', { class: row.isOut && 'muted' }, row.remaining)),
         'أجهزة ليمتات الفروع بتدخل هنا لوحدها.', row => [row.name, row.specs]),
       canEdit() && h('button', { class: 'soft wide last', onclick: () => openPage('إضافات الجرد', added) }, icon('box'), 'اللي ضفته للجرد')];
     },
@@ -2422,6 +2711,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       go('day', 'ملخص اليوم', 'كل اللي حصل في يوم واحد', () => openReport('day', today)),
       go('chart', 'تقرير الشهر', 'سحبت كام ومن فين ولمين', () => openReport('month', today.slice(0, 7))),
       go('card', 'تقرير شامل لكل الفيز', 'الإيداعات والسداد ورصيد كل فيزا', openCardReport),
+      go('box', 'إجمالي الجرد', 'كل الأجهزة اللي عندك ولسه ماتباعتش', openStockReport),
     ]);
   }
   const reports = async () => [h('p', { class: 'lead muted' }, 'اختار التقرير، وابعته على الواتساب أو اطبعه.'), reportList()];
@@ -2533,7 +2823,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
 
   /**
    * الزراير اللي تحت كل تقرير. التقرير بيترسم على الموبايل نفسه، فبيتبعت والكمبيوتر مقفول برضه.
-   * @param current بترجّع التقرير اللي قدامه: { name اسم الملف، paper من Paper، picture الصورة لو اترسمت قبل كده }.
+   * @param current بترجّع التقرير اللي قدامه: { name اسم الملف، paper من Paper، picture الصورة لو اترسمت قبل كده }. الطويل (paper.isLong) بيتبعت ملف بدل الصورة.
    */
   function outlets(current) {
     const button = (look, shape, label, act) => {
@@ -2546,7 +2836,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       }, icon(shape), label);
       return el;
     };
-    return [button('go wide', 'send', 'ابعته على الواتساب', async ({ name, paper, picture }) => Native.share(name, (picture || await paper.picture()).toDataURL('image/png').split(',')[1])),
+    return [button('go wide', 'send', 'ابعته على الواتساب', async ({ name, paper, picture }) => paper.isLong ? Native.sharePdf(name, base64(await paper.pdf())) : Native.share(name, (picture || await paper.picture()).toDataURL('image/png').split(',')[1])),
       h('div', { class: 'pair even' }, button('soft', 'print', 'طباعة', async ({ name, paper }) => Native.print(name, base64(await paper.pdf()))), button('soft', 'file', 'ملف PDF', async ({ name, paper }) => Native.sharePdf(name, base64(await paper.pdf()))))];
   }
   const figure = (label, value, note, look) => h('div', {}, h('span', {}, label), h('b', { class: look }, value), note && h('small', {}, note));
@@ -2702,20 +2992,44 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     const totals = (from, id) => ({ deposits: from.deposits === undefined ? sum(id, true) : from.deposits, payments: from.payments === undefined ? sum(id, false) : from.payments });
     return { rows, isPart: !!reply.cut, total: reply.total, ...totals(reply, null), cards: reply.cards.map(card => ({ name: card.name, balance: card.balance, ...totals(card, card.id) })) };
   }
-  function openCardReport() {
+  const openCardReport = () => openPaper({
+    title: 'تقرير شامل لكل الفيز', name: 'تقرير الفيز', page: 'cards', make: reply => Paper.cards(cardsOf(reply), session.shop, shownDay(dayOf(new Date()))),
+    kinds: ['deposit', 'cardPayment', 'card'], waiting: 'فيه حركات على الفيز لسه مستنية الكمبيوتر، ومش محسوبة في التقرير ده.',
+  });
+
+  /** «إجمالي الجرد»: كل جهاز موجود ولسه ماتباعش. اللي خلص، واللي اتباع منه أكتر من اللي دخل، مش موجودين فعلًا. */
+  const inStock = rows => rows.filter(row => !row.isOut && !row.isShort);
+  const stockOf = ({ title, rows }) => {
+    const left = inStock(rows);
+    return {
+      headline: title.replace(/^باقي/, 'الموجود'), rows: left.map(row => ({ name: row.name, specs: row.specs, count: row.remaining })),
+      total: left.reduce((all, row) => all + Number(row.remaining.replace(/,/g, '')), 0).toLocaleString('en-US'),
+    };
+  };
+  const openStockReport = () => openPaper({
+    title: 'إجمالي الجرد', name: 'إجمالي الجرد', page: 'stock', make: reply => inStock(reply.rows).length > 0 && Paper.stock(stockOf(reply), session.shop, shownDay(dayOf(new Date()))),
+    kinds: ['branch', 'invoice', 'stock'], waiting: 'فيه أجهزة دخلت أو اتباعت لسه مستنية الكمبيوتر، ومش محسوبة في الجرد ده.',
+    empty: 'مفيش أجهزة في الجرد دلوقتي.', long: 'الأجهزة كتير، فبتتبعت على الواتساب ملف PDF عشان الكلام يفضل واضح.',
+  });
+
+  /**
+   * تقرير من صفحة واحدة، بيتعرض زي ما هيوصل بالظبط وتحته زراير الإرسال والطباعة.
+   * @param make بترسم الورقة من الصفحة، أو false لو مفيش حاجة تتبعت. @param kinds اللي لو مستني الكمبيوتر يبقى التقرير ناقصه.
+   */
+  function openPaper({ title, name, page, make, kinds, waiting, empty, long }) {
     const content = h('div', {});
     let current = null;
-    const buttons = outlets(() => current);
+    const buttons = outlets(() => current), show = isReady => { buttons[0].closest('footer').hidden = !isReady; paintBars(); };
     const draw = async read => {
-      const reply = await read('cards'), paper = Paper.cards(cardsOf(reply), session.shop, shownDay(dayOf(new Date()))), picture = await paper.picture();
-      const waits = read.at ? [...outbox.pending(), ...others].filter(item => ['deposit', 'cardPayment', 'card'].includes(detailOf(item).kind)).length : 0;
-      current = { name: 'تقرير الفيز', paper, picture };
-      buttons[0].closest('footer').hidden = false;
-      paintBars();
-      return [waits > 0 && h('p', { class: 'notice' }, 'فيه حركات على الفيز لسه مستنية الكمبيوتر، ومش محسوبة في التقرير ده.'), preview(picture, 'تقرير شامل لكل الفيز')];
+      const paper = make(await read(page)), waits = read.at ? [...outbox.pending(), ...others].filter(item => kinds.includes(detailOf(item).kind)).length : 0, notice = waits > 0 && h('p', { class: 'notice' }, waiting);
+      if (!paper) { show(false); return [notice, h('p', { class: 'empty' }, empty)]; }
+      const picture = await paper.picture();
+      current = { name, paper, picture };
+      show(true);
+      return [notice, paper.isLong && h('p', { class: 'lead muted' }, long), preview(picture, title)];
     };
-    openLayer('تقرير شامل لكل الفيز', [stateBar(), content], { footer: buttons }).refresh = () => load(content, draw);
-    buttons[0].closest('footer').hidden = true;
+    openLayer(title, [stateBar(), content], { footer: buttons }).refresh = () => load(content, draw);
+    show(false);
     load(content, draw);
   }
 
@@ -2970,6 +3284,35 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
     }, el.className === 'tiles' && (item.logo ? h('img', { src: LOGOS[item.logo], alt: '' }) : h('span', { class: 'badge' }, icon(item.isOther ? 'plus' : 'tag'))), item.name)));
 
     const spec = (title, control) => h('label', {}, h('span', {}, title), control);
+    /** خانة «نوع الجهاز»: مع أول حروف بيظهر تحتها الموديلات (devices.js)، وقبل الكتابة آخر أسامي اتسجلت. @returns المربع كله، و input هي الخانة. */
+    const deviceName = (known, value) => {
+      const id = `list${++fieldCount}`, list = h('div', { id, role: 'listbox', 'aria-label': 'موديلات الأجهزة', hidden: true, onmousedown: event => event.preventDefault() });
+      const close = () => { list.hidden = true; control.setAttribute('aria-expanded', 'false'); };
+      const open = () => {
+        const names = control.value.trim() ? Devices.match(known, control.value) : known.slice(0, 6);
+        if (!names.length) return close();
+        fill(list, names.map(name => h('button', { type: 'button', role: 'option', tabindex: -1, dir: 'auto', onclick: () => { control.value = name; close(); control.blur(); changed(); } }, name)));
+        list.hidden = false;
+        list.scrollTop = 0;
+        control.setAttribute('aria-expanded', 'true');
+        fit();
+      };
+      /** الكيبورد بياخد نص الشاشة: الخانة بتطلع لفوق، والقايمة على قد اللي فاضل تحتها. */
+      const fit = () => {
+        const body = list.closest('.body'), top = el => el.getBoundingClientRect().top, space = () => top(body) + body.clientHeight - top(control) - control.offsetHeight - 10;
+        if (!body || list.hidden) return;
+        list.style.maxHeight = '290px';
+        if (space() < 240) body.scrollTop += top(control) - top(body) - 12;
+        list.style.maxHeight = `${Math.max(150, Math.min(290, space()))}px`;
+      };
+      const watching = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+      const control = input({
+        maxlength: 80, placeholder: 'نوع الجهاز', 'aria-label': 'نوع الجهاز', role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': id, 'aria-expanded': 'false', value,
+        oninput: () => { open(); changed(); }, onblur: () => { close(); if (watching) watching.disconnect(); },
+        onfocus: () => { if (!control.value) open(); const body = list.closest('.body'); if (watching && body) watching.observe(body); },
+      });
+      return { input: control, el: h('div', { class: 'names' }, control, list) };
+    };
     /** مربع جهاز أو صنف، ومعاه زرار يشيله. */
     const boxOf = (rows, row, head, title, ...parts) => h('div', { class: 'device' },
       h('header', {}, head, h('button', { type: 'button', class: 'remove', 'aria-label': `شيل ${title}`, onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); changed(); } }, icon('close'))), parts);
@@ -3073,7 +3416,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       },
       /** @param ready أجهزة مكتوبة جاهزة: كل واحد {device, price, quantity}. */
       devices(label, isPriced, ready) {
-        const box = h('div', {}), rows = [], names = `list${++fieldCount}`;
+        const box = h('div', {}), rows = [];
         const known = [...new Set(choices.devices.map(d => d.name))], textOf = value => value === null || value === undefined ? '' : String(value);
         // اللي في الفاتورة اللي بتتعدّل خرج من الجرد قبل كده، فبيترجع للمتاح.
         const find = given => { const found = isPriced && choices.devices.find(d => d.name === given.name && textOf(d.storage) === textOf(given.storage) && textOf(d.ram) === textOf(given.ram)); return found ? { ...found, left: found.left + Number(given.quantity) } : undefined; };
@@ -3087,12 +3430,13 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
           row.quantity = input({ class: 'input number', inputmode: 'numeric', maxlength: 5, value: given ? given.quantity : '1', oninput: () => { check(); changed(); } });
           row.price = isPriced && grouped(input({ class: 'input number', inputmode: 'decimal', maxlength: 14, placeholder: device && device.lastPrice ? `كان ${device.lastPrice}` : '', value: given ? given.price : '' }));
           if (!device) {
-            row.name = input({ maxlength: 80, placeholder: 'نوع الجهاز', 'aria-label': 'نوع الجهاز', list: names, value: given ? given.name : '' });
+            row.head = deviceName(known, given ? given.name : '');
+            row.name = row.head.input;
             row.storage = h('select', { class: 'input', onchange: changed }, choices.storages.map(s => h('option', { value: s.id === null ? '' : s.id }, s.name)));
             row.ram = h('select', { class: 'input', onchange: changed }, choices.rams.map(r => h('option', { value: r.id === null ? '' : r.id }, r.name)));
             if (given) [row.storage.value, row.ram.value] = [textOf(given.storage), textOf(given.ram)];
           }
-          row.el = boxOf(rows, row, device ? h('b', {}, device.label) : row.name, device ? device.label : 'الجهاز',
+          row.el = boxOf(rows, row, device ? h('b', {}, device.label) : row.head.el, device ? device.label : 'الجهاز',
             !device && h('div', { class: isPriced ? 'specs two' : 'specs' }, spec('المساحة', row.storage), spec('الرام', row.ram), !isPriced && spec('العدد', row.quantity)),
             isPriced && h('div', { class: 'specs two' }, spec('العدد', row.quantity), spec('سعر الواحد', row.price)), warn);
           check();
@@ -3107,7 +3451,7 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
           quantity: row.quantity.value, price: isPriced ? row.price.value : undefined,
         }));
         const inStock = choices.devices.filter(d => d.left > 0 || d.inLimits).map((d, id) => ({ ...d, id, name: d.label, model: d }));
-        return h('div', { class: 'field' }, h('span', {}, label), h('datalist', { id: names }, known.map(value => h('option', { value }))), box, h('div', { class: 'adders' },
+        return h('div', { class: 'field' }, h('span', {}, label), box, h('div', { class: 'adders' },
           isPriced && inStock.length > 0 && h('button', { type: 'button', class: 'soft', onclick: () => openPicker('اختار الجهاز', inStock, d => h('small', {}, d.left > 0 ? `باقي ${d.left}` : 'خلص'), item => { add(item.model).price.focus(); changed(); }) }, icon('box'), 'من الجرد'),
           h('button', { type: 'button', class: 'soft', onclick: () => { add().name.focus(); changed(); } }, icon('plus'), isPriced ? 'جهاز تاني' : 'جهاز كمان')));
       },
