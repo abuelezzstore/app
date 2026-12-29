@@ -2531,6 +2531,9 @@ q كيو
   /** تاريخ سنته شكلها غلط (2016 بدل 2026)، أو فاضي. نفس الكلام في ArabicFormat.cs. */
   const farBack = (iso, today) => { const years = isDate(iso) ? Math.trunc(daysFrom(iso, today) / 365) : 0; return years > 0 ? `راجع التاريخ: ده من ${yearCount(years)}` : ''; };
 
+  /** نفس RepeatMinutes في EntryRepository.cs. */
+  const REPEAT = 10 * 60000, instantOf = created => Date.parse(`${created.replace(' ', 'T')}Z`);
+
   /** الأرقام الحقيقية الأول بترتيبها، وبعدها اللي اتعمل على موبايل ولسه مالوش رقم في البرنامج (x وبعدها رقم الطلب، وأوله الوقت). */
   const compareIds = (a, b) => typeof a === typeof b ? (a < b ? -1 : a > b ? 1 : 0) : typeof a === 'number' ? -1 : 1;
   const idOf = value => { if (typeof value === 'number') return value; const text = String(value === undefined || value === null ? '' : value); return /^\d{1,15}$/.test(text) ? Number(text) : text; };
@@ -2692,6 +2695,20 @@ q كيو
           return { ...found, since: left > 0 && created && (!since || created < since) ? created : since, isOpening: left > 0, paid: paid ? paid.date : '' };
         }).sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
       });
+    }
+    /**
+     * حركة لنفس التاجر بنفس النوع والمبلغ اتسجلت في حدود 10 دقايق، الأقرب الأول. نفس FindRepeat في البرنامج.
+     * @param isAsked الحركات اللي بتتراجع.
+     */
+    repeatOf(entry, isAsked) {
+      const now = instantOf(entry.created), isSame = other => entry.type === LIMIT ? other.app === entry.app && other.gross === entry.gross : other.amount === entry.amount;
+      let found = null, least = REPEAT;
+      for (const other of this.tables.entries.values()) {
+        if (other.trader !== entry.trader || other.type !== entry.type || other.isVoid || other.id === entry.id || !other.created || !isSame(other) || !isAsked(other)) continue;
+        const apart = Math.abs(instantOf(other.created) - now);
+        if (apart < least || apart === least && (!found || compareIds(other.id, found.id) > 0)) [found, least] = [other, apart];
+      }
+      return found && { entry: found, minutes: Math.floor(least / 60000) };
     }
     closingsOf(id) { return this.all('closings').filter(closing => closing.trader === id).sort((a, b) => compareIds(a.id, b.id)); }
     /** سطور الكشف، القديم الأول: المقفول بترتيب تقفيله، وبعده المفتوح. */
@@ -3277,6 +3294,22 @@ q كيو
 
   class Confirm extends Error {}
 
+  // كلام الحركة اللي شكلها اتسجلت مرتين، نفس RepeatText في البرنامج.
+  const whoOf = by => by || 'الأونر', apartText = minutes => minutes === 0 ? 'أقل من دقيقة' : minutes === 1 ? 'دقيقة' : minutes === 2 ? 'دقيقتين' : `${minutes} دقايق`;
+  /**
+   * حركة وصلت من موبايل ماكانش يعرف إن فيه زيها: سيلز، أو كان من غير نت. الكلام بيكمّل بعد الحركة نفسها، وفاضي لو مفيش.
+   * @param book الدفاتر بعدها. @param later أرقام طلبات وصلت معاها واتسجلت بعدها، ودي اللي بيتقال عندها.
+   */
+  function repeatAlert(book, op, later) {
+    if (op.op !== 'record' || TABLE_OF[op.kind] !== 'entries' || textOf(op.confirmed) === 'true') return '';
+    const isAsked = ({ id }) => !later.some(one => id === `x${one}` || id === `x${one}b`);
+    for (const id of [`x${op.id}`, `x${op.id}b`]) {
+      const entry = book.find('entries', id), repeat = entry && book.repeatOf(entry, isAsked);
+      if (repeat) return `، وفيه حركة بنفس المبلغ باسم ${whoOf(repeat.entry.by)}، والفرق بينهم ${apartText(repeat.minutes)}. راجعهم، يمكن تكون متكررة.`;
+    }
+    return '';
+  }
+
   /** طلب واحد بيتنفذ على الدفاتر. */
   class Work {
     constructor(book, op, user, isReplay) {
@@ -3318,7 +3351,14 @@ q كيو
       if (values.amount > MAX) wrong('المبلغ كبير زيادة عن اللازم. راجع الأصفار.');
       if (trader.isArchived) wrong('التاجر ده في الأرشيف. رجّعه الأول وبعدين سجّل الحركة.');
       if (old) this.checkTrader(old.trader);
-      return this.put('entries', old, { ...values, time, isVoid: 0, closing: old && old.trader === values.trader ? old.closing : null }, suffix);
+      const entry = this.put('entries', old, { ...values, time, isVoid: 0, closing: old && old.trader === values.trader ? old.closing : null }, suffix);
+      if (!old && !this.isReplay) this.askRepeat(entry, trader.name);
+      return entry;
+    }
+    /** السيلز بيتسأل عن اللي سجله هو بس. */
+    askRepeat(entry, trader) {
+      const own = this.user.role === OWNER ? '' : this.user.name, repeat = this.book.repeatOf(entry, other => this.user.role !== SALES || other.by === own);
+      if (repeat) this.confirm(`نفس المبلغ متسجل من شوية\n${entryText(repeat.entry, trader)}، ${repeat.entry.by === own ? 'باسمك' : `باسم ${whoOf(repeat.entry.by)}`}، من ${apartText(repeat.minutes)}.\nلو اللي بتسجله دلوقتي حركة تانية، سجّلها برضه.`);
     }
     /** التاجر اللي في الأرشيف حسابه خالص ومش ظاهر في القايمة، فأي تعديل في حسابه هيخبّي فلوس. */
     checkTrader(id) {
@@ -3494,7 +3534,7 @@ q كيو
     return { book: now, results };
   }
 
-  const api = { hasNumber, Book, apply, repeat, replay, read, forSales, safeOf, numberIn, inWords, Wrong, OWNER, SALES, MANAGER, ROLES, roleName, normalize, parseMoney, parsePercent, hasDecimalComma, money, balanceText, farBack, noticeCount, headlineOf: (book, date) => headlineOf(dayData(book, date)), isEmptyDay: (book, date) => isEmptyDay(dayData(book, date)), balancesOf, compareIds, labelOf, keyOf };
+  const api = { hasNumber, Book, apply, repeat, replay, read, forSales, safeOf, repeatAlert, numberIn, inWords, Wrong, OWNER, SALES, MANAGER, ROLES, roleName, normalize, parseMoney, parsePercent, hasDecimalComma, money, balanceText, farBack, noticeCount, headlineOf: (book, date) => headlineOf(dayData(book, date)), isEmptyDay: (book, date) => isEmptyDay(dayData(book, date)), balancesOf, compareIds, labelOf, keyOf };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Books = api;
 })(typeof globalThis !== 'undefined' ? globalThis : window);
@@ -4740,11 +4780,21 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
       if (entry) found.push(entry);
     }
     const fresh = shop.take(found);
+    if (session.user.seesAll && shop.isReady) tellRepeats();
     // من موبايل لسه على 1.7: كلام للعرض بس، والكمبيوتر مابيقولش إنه وصل. أول ما يتشال من على الخط يبقى خده، وبييجي في الإشعارات منه.
     const past = shop.log.filter(({ op, isMine }) => !op.op && !isMine && !all[op.id]);
     for (const { op } of past) shop.remove(op.id);
     if (fresh.length || past.length) disk.saveLog();
     return fresh;
+  }
+  /** اللي سجّل مابيشوفش حركات الباقي أو كان من غير نت، فماتسألش. الكمبيوتر بيقولها كمان لما ياخدها، بس ممكن يكون مقفول.
+   * موبايل لسه داخل بتوصله الحركات قبل الدفاتر، فاللي مستني بيتراجع أول ما توصل. */
+  function tellRepeats() {
+    const waiting = shop.log.filter(({ op, isMine, alert }) => op.op && !isMine && alert === undefined).sort((a, b) => a.op.id < b.op.id ? -1 : 1), later = waiting.map(({ op }) => op.id);
+    for (const entry of waiting) {
+      later.shift();
+      entry.alert = Books.repeatAlert(shop.book, entry.op, later);
+    }
   }
   /** @returns اللي موبايل تاني سابه، أو null لو مش مفهوم أو مالوش يكتبه: كأنه ماتكتبش. */
   function openShare(team, id, parts) { try { return readShare(team, id, parts); } catch (problem) { console.warn(problem); return null; } }
@@ -4775,9 +4825,9 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   window.onOthers = () => {
     if (!session || !session.user || !shop) return;
     if (trouble && shop.isReady && shop.staff && Object.keys(shared(news.team)).some(id => id.endsWith('n'))) standIn().catch(quiet);
-    const fresh = readOthers().filter(entry => entry.text && !told().includes(entry.op.id));
-    if (!fresh.length) return;
-    toast(fresh.length === 1 ? `${fresh[0].by} ${fresh[0].text}` : `${Books.noticeCount(fresh.length)}، آخرها: ${fresh[fresh.length - 1].by} ${fresh[fresh.length - 1].text}`, 'bell');
+    const fresh = readOthers().filter(entry => entry.text && !told().includes(entry.op.id)), last = fresh[fresh.length - 1];
+    if (!last) return;
+    toast(`${fresh.length === 1 ? '' : `${Books.noticeCount(fresh.length)}، آخرها: `}${last.by} ${wordsOf(last)}`, 'bell');
     drawBell();
     redrawSoon();
   };
@@ -4798,10 +4848,11 @@ const LOGOS = {"aman":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJAAAACQCAI
   }
   /** أرقام اللي اتشاف من باقي الموبايلات قبل ما يعدي على الكمبيوتر، فمايتقالش عنه تاني لما يوصله. */
   const told = () => store.read('told') || [];
+  const wordsOf = ({ text, alert }) => text + (alert || '');
   /** كل اللي حصل، الأحدث الأول: اللي الكمبيوتر كتبه، واللي لسه على الموبايلات بس. */
   function feed() {
     const seen = seenBy(session.user.name, news.items), known = new Set(told()), written = new Set(news.items.map(item => item.op).filter(Boolean));
-    const early = shop.log.filter(({ op, text }) => text && !written.has(op.id)).map(entry => ({ key: entry.op.id, by: entry.isMine ? session.user.name : entry.by, text: entry.text, at: entry.op.at, mine: entry.isMine, isNew: !entry.isMine && !known.has(entry.op.id) }));
+    const early = shop.log.filter(({ op, text }) => text && !written.has(op.id)).map(entry => ({ key: entry.op.id, by: entry.isMine ? session.user.name : entry.by, text: wordsOf(entry), at: entry.op.at, mine: entry.isMine, isNew: !entry.isMine && !known.has(entry.op.id) }));
     // المكتوب بالدقيقة بس: اللي في نفس الدقيقة، الأحدث فيهم الأول برضه.
     return [...early.reverse(), ...news.items.map(item => ({ ...item, key: item.op, isNew: item.id > seen && !item.mine && !known.has(item.op) }))].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
   }

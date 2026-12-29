@@ -1,6 +1,6 @@
 // كل ملفات التطبيق بتتحفظ مع بعض برقم نسختها، فمابيتخلطش قديم بجديد. الرقم والقايمة بيتكتبوا وقت البنا (tools/iphone.mjs).
 // التجربة والتطبيق الحقيقي على نفس الموقع، فكل واحد بأول اسم غير التاني.
-const NAME = 'store-', CACHE = `${NAME}d7e554758e0e`, FILES = ["./","app.webmanifest","icon-180.png","icon.png"];
+const NAME = 'store-', CACHE = `${NAME}6e1a91d6a279`, FILES = ["./","app.webmanifest","icon-180.png","icon.png"];
 // reload: من غير نسخة المتصفح القديمة.
 addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(file => new Request(file, { cache: 'reload' })))).then(() => skipWaiting())));
 addEventListener('activate', event => event.waitUntil(caches.keys().then(names => Promise.all(names.filter(name => name.startsWith(NAME) && name !== CACHE).map(name => caches.delete(name)))).then(() => clients.claim())));
